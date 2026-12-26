@@ -164,6 +164,9 @@ const PT = {
     none: "{label}: preço não informado",
   },
   dims: { general: "Geral", writing: "Escrita", coding: "Código", agentic: "Agente", documents: "Docs", speed: "Vel." },
+  lmCats: { overall: "Geral", writing: "Escrita criativa", coding: "Código", webdev: "Webdev", agent: "Agente", document: "Documentos" },
+  srcNames: { "catálogo do OpenCode": "catálogo do OpenCode", OpenRouter: "OpenRouter", "models.dev": "models.dev" },
+  via: { name: "nome", nameNoFree: "nome (sem 'Free')", orAlias: "alias do OpenRouter", manual: "alias manual", high: "confiança alta", medium: "confiança média", low: "confiança baixa" },
   reason: {
     none: "Sem benchmark disponível — veja preço e capacidades.",
     free: "Gratuito · qualidade {q}/100 no perfil {p}.",
@@ -568,6 +571,9 @@ const EN = {
     none: "{label}: price not informed",
   },
   dims: { general: "General", writing: "Writing", coding: "Code", agentic: "Agent", documents: "Docs", speed: "Speed" },
+  lmCats: { overall: "Overall", writing: "Creative writing", coding: "Coding", webdev: "Webdev", agent: "Agent", document: "Documents" },
+  srcNames: { "catálogo do OpenCode": "OpenCode catalog", OpenRouter: "OpenRouter", "models.dev": "models.dev" },
+  via: { name: "name", nameNoFree: "name (without 'Free')", orAlias: "OpenRouter alias", manual: "manual alias", high: "high confidence", medium: "medium confidence", low: "low confidence" },
   reason: {
     none: "No benchmark available — check price and capabilities.",
     free: "Free · quality {q}/100 on profile {p}.",

@@ -46,6 +46,31 @@ function scoreBadgeNode(ui, S, v, key) {
   return ui.badge({ key: key, text: round0(v) + "/100", variant: scoreTone(v), mono: true });
 }
 
+/** Traduz o nome de uma fonte de preço/contexto ("catálogo do OpenCode", "OpenRouter", "models.dev"). */
+function srcName(S, name) {
+  if (name == null) return "";
+  return (S.srcNames && S.srcNames[name]) || name;
+}
+
+/** Traduz o rótulo de correspondência devolvido pelo catálogo ("nome", "alias manual (confiança alta)"…). */
+function viaName(S, via) {
+  const V = S.via;
+  if (!V || via == null) return via == null ? "" : String(via);
+  let s = String(via);
+  if (s === "nome") return V.name;
+  if (s === "nome (sem 'Free')") return V.nameNoFree;
+  s = s.replace(/^alias do OpenRouter/, V.orAlias).replace(/^alias manual/, V.manual);
+  s = s.replace(/confiança (alta|média|media|baixa)/g, function (m, g) {
+    return g === "alta" ? V.high : g === "baixa" ? V.low : V.medium;
+  });
+  return s;
+}
+
+/** LMArena category name in the active language. */
+function lmCatLabel(S, id, fallback) {
+  return (S.lmCats && S.lmCats[id]) || fallback;
+}
+
 /** Idade dos dados com textos do idioma ativo. */
 function ageOf(fromMs, nowMs, S) {
   if (!fromMs) return S.age.never;
@@ -770,7 +795,7 @@ function renderDetail(ui, env) {
     priceBits.push(S.detail.priceNone);
   }
   const priceDate = m.priceSource === "models.dev" ? data.md.fetchedAt : data.catalog.fetchedAt;
-  priceBits.push(fill(S.detail.priceSource, { src: m.priceSource || S.detail.notInformed }) + (priceDate ? fill(S.detail.obtained, { date: fmt.fmtDate(priceDate) }) : ""));
+  priceBits.push(fill(S.detail.priceSource, { src: m.priceSource ? srcName(S, m.priceSource) : S.detail.notInformed }) + (priceDate ? fill(S.detail.obtained, { date: fmt.fmtDate(priceDate) }) : ""));
 
   children.push(ui.col({ w: "full", gap: 3, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [sectionTitle(ui, S.detail.priceTitle), ...priceBits.map((l, i) => ui.text(l, { key: "p-" + i, size: 12, wrap: true }))]));
 
@@ -805,8 +830,8 @@ function renderDetail(ui, env) {
   if (m.capabilities.structured) capBits.push(S.detail.structured);
   if (m.capabilities.input.length) capBits.push(fill(S.detail.inputs, { list: m.capabilities.input.join(", ") }));
   const limBits = [
-    fill(S.detail.contextLine, { v: fmt.fmtTokens(m.limit.context), n: fmt.fmtInt(m.limit.context), src: m.limit.contextSource ? S.detail.srcSep + m.limit.contextSource : "" }),
-    fill(S.detail.outLine, { v: fmt.fmtTokens(m.limit.output), n: fmt.fmtInt(m.limit.output), src: m.limit.outputSource ? S.detail.srcSep + m.limit.outputSource : "" }),
+    fill(S.detail.contextLine, { v: fmt.fmtTokens(m.limit.context), n: fmt.fmtInt(m.limit.context), src: m.limit.contextSource ? S.detail.srcSep + srcName(S, m.limit.contextSource) : "" }),
+    fill(S.detail.outLine, { v: fmt.fmtTokens(m.limit.output), n: fmt.fmtInt(m.limit.output), src: m.limit.outputSource ? S.detail.srcSep + srcName(S, m.limit.outputSource) : "" }),
   ];
   const varPills = [ui.pill({ key: "v-default", text: S.detail.variantDefault, pressed: variant === "", onPress: () => actions.setDetailVariant("") })];
   m.variants.forEach((v) => varPills.push(ui.pill({ key: "v-" + v, text: String(v), pressed: variant === v, onPress: () => actions.setDetailVariant(v) })));
@@ -827,7 +852,7 @@ function renderDetail(ui, env) {
     LM_CATEGORIES.forEach((spec) => {
       const h = m.bench.lm.hits[spec.id];
       if (!h) return;
-      const catLabel = (S.tabs[spec.id] && (S.tabs[spec.id] === S.tabs.agentic ? S.compare.rows.agentic : null)) || spec.label;
+      const catLabel = lmCatLabel(S, spec.id, spec.label);
       benchCols.push(
         ui.text(
           fill(S.detail.lmRow, {
@@ -844,7 +869,7 @@ function renderDetail(ui, env) {
         )
       );
     });
-    benchCols.push(ui.text(fill(S.detail.via, { via: m.bench.lm.via }), { size: 11, color: "text-weak", wrap: true }));
+    benchCols.push(ui.text(fill(S.detail.via, { via: viaName(S, m.bench.lm.via) }), { size: 11, color: "text-weak", wrap: true }));
   } else {
     benchCols.push(ui.text(S.detail.lmNone, { size: 12, color: "text-weak" }));
   }
@@ -871,7 +896,7 @@ function renderDetail(ui, env) {
     if (a.ttft != null) benchCols.push(ui.text(fill(S.detail.aaTtft, { v: fmt.fmtTtft(a.ttft) }), { size: 11, wrap: true }));
     if (a.inputPrice != null || a.outputPrice != null)
       benchCols.push(ui.text(fill(S.detail.aaPrice, { in: fmt.fmtPrice(a.inputPrice), out: fmt.fmtPrice(a.outputPrice) }), { size: 11, wrap: true }));
-    benchCols.push(ui.text(fill(S.detail.via, { via: a.via }), { size: 11, color: "text-weak", wrap: true }));
+    benchCols.push(ui.text(fill(S.detail.via, { via: viaName(S, a.via) }), { size: 11, color: "text-weak", wrap: true }));
   } else {
     benchCols.push(ui.text(S.detail.aaNone, { size: 12, color: "text-weak" }));
   }
@@ -1073,7 +1098,7 @@ function renderHelp(ui, env) {
       fill(H.src.lm, {
         date: data.lm.date ? fmt.fmtIsoDate(data.lm.date) : H.src.noData,
         origin: data.lm.source === "embutido" ? H.src.lmEmb : H.src.lmCollected,
-        cats: LM_CATEGORIES.map((c) => c.label + " " + (data.lm.categories[c.id] ? data.lm.categories[c.id].count : 0)).join(", "),
+        cats: LM_CATEGORIES.map((c) => lmCatLabel(S, c.id, c.label) + " " + (data.lm.categories[c.id] ? data.lm.categories[c.id].count : 0)).join(", "),
       })
     );
     src.push(fill(H.src.cache, { date: fmt.fmtDateTime(data.savedAt), age: ageOf(data.savedAt, env.now(), S) }));
