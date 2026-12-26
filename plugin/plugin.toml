@@ -1,0 +1,10 @@
+id = "modelos"
+name = "Modelos"
+version = "1.0.0"
+contract = "1.22"
+entry = "init.js"
+description = "Consulta e compara os modelos de IA disponíveis no seu OpenCode: preço, contexto, benchmarks e ranking por perfil."
+capabilities = ["network", "secrets"]
+
+[[stores]]
+name = "prefs"

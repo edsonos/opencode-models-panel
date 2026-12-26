@@ -1,0 +1,146 @@
+# OpenCode Models Panel
+
+**[English](README.md)** | [Português (Brasil)](README.pt-BR.md)
+
+A sidebar panel for **OpenCode Desktop** that lets you browse, compare and pick the AI models **you can actually use** — the ones in your own OpenCode connected catalog — enriched with public pricing, context window, capabilities and benchmark data.
+
+![Models panel in English](docs/screenshots/en-list.png)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
+![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
+![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
+![Tests](https://img.shields.io/badge/tests-39%20passing-brightgreen)
+![Contract](https://img.shields.io/badge/GUI%20contract-1.22%2B-8a5cf6)
+
+## Why
+
+OpenCode's model picker tells you *which* models you have, but not *which one to use*. This panel answers, in one click:
+
+- What does this model **cost** for the kind of work I actually do (a quick chat, reviewing an article, a long coding session)?
+- How **good** is it — and according to **whom**, measured **when**?
+- Is there something **cheaper that is just as good** (or better)?
+
+And it answers those questions **only for models you can actually use**: the panel's universe is your own OpenCode connected catalog. Everything else is data enrichment.
+
+## Features
+
+- **Sidebar entry + panel** — click **Models** in the sidebar (also in the `+` menu and the command palette). No commands required.
+- **Your catalog only** — the list comes from your OpenCode server (`/api/model`), exactly like the app's own model picker. Artificial Analysis, LMArena, OpenRouter and models.dev never add models, they only enrich the ones you have.
+- **Clear categories** — tabs for **All / Free / Pay per use / Subscription-plan / Connected / Favorites**, with badges for `FREE`, `PAY PER USE`, `SUBSCRIPTION/PLAN` and `ROUTER · VARIABLE PRICE`.
+- **Cost in real scenarios** — four presets (short chat, article review, heavy story review, long coding session) with **adjustable input/output tokens**, multi-tier pricing applied automatically, USD **and** an approximate BRL value with a manual exchange rate.
+- **Benchmarks with sources and dates** — scores are 0–100 percentiles inside each source, never invented. Models without a reliable match show "No benchmark" instead of a made-up grade.
+- **8 profiles × 6 sortings** — creative writing, heavy literary review, article/Substack, code & vibe coding, project agent, research & long docs, quick & cheap task… sorted by Recommended, Performance, Cost-benefit, Lowest cost, Context or Speed.
+- **Recommended with a reason** — each card explains in one line why it ranks where it does, and the full formula is one click away (Criteria / Help).
+- **Efficient frontier** — models nobody beats on both quality and cost get a badge and are listed in the Criteria panel.
+- **Compare 2–3 models** side by side, with mini score bars.
+- **Details view** — price tiers, cache pricing, context/output with sources, capabilities, reasoning variants, raw benchmark rows and the exact name each source was matched against.
+- **Use this model** — with a confirmation dialog, switches the active session's composer to the chosen model (and reasoning variant).
+- **Bilingual UI** — English and Portuguese (Brazil), switchable in the header; number formatting follows the language too.
+- **Fast + offline-friendly** — a local cache opens instantly; sources refresh at most once a day (or on demand via **Update data**); if a source is down, the last good cache is kept and the panel warns you about data age.
+- **Zero dependencies**, no telemetry, no scraping, no logins.
+
+## Screenshots
+
+| List (English) | List (Português) |
+| --- | --- |
+| ![List EN](docs/screenshots/en-list.png) | ![List PT](docs/screenshots/pt-list.png) |
+
+| Model details | Compare | Help & sources |
+| --- | --- | --- |
+| ![Details](docs/screenshots/en-detail.png) | ![Compare](docs/screenshots/en-compare.png) | ![Help](docs/screenshots/en-help.png) |
+
+## How the ranking works (short version)
+
+1. Every raw number becomes a **percentile (0–100) inside its own source** — Elo position on LMArena categories, intelligence index on Artificial Analysis.
+2. Percentiles combine into five dimensions: **general, writing, code, agent, documents** (weights are renormalized over the sources available for each model).
+3. Profiles weight the dimensions (e.g. *Creative writing* = 70% writing + 30% general).
+4. **Recommended** = 80% profile quality + 20% savings (50% + 50% for *Quick & cheap task*). Savings favor free models and cheap paid ones, using the median cost of paid models in your scenario.
+5. **Cost-benefit** = quality ÷ (1 + cost ÷ median) for paid models; free/subscription are not penalized.
+6. The **efficient frontier** highlights models nobody dominates on cost + quality.
+
+The full, honest formula — including every weight and the name-matching rules — is in [`docs/formula.md`](docs/formula.md) (Portuguese) and inside the panel (**Criteria** and **Help** screens, in English or Portuguese).
+
+## Data sources
+
+| Source | What it provides | Key needed? |
+| --- | --- | --- |
+| **Your OpenCode server** (`/api/model`) | The actual connected model list, tiered pricing, context/output limits, capabilities | No (local) |
+| [Artificial Analysis](https://artificialanalysis.ai) | Intelligence index, speed (tokens/s), TTFT | Yes — free API key, 100 requests/day (this panel uses 5/day) |
+| [LMArena leaderboard](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) (via the public Hugging Face datasets server) | Human preference (Elo) for general / creative writing / coding / webdev, agent score, documents | No (a Hugging Face token is optional) |
+| [OpenRouter public API](https://openrouter.ai/models) | Public prices, announced context, tool/vision support, `~latest` aliases — used to enrich and to *warn* about divergences | No (optional key raises rate limits) |
+| [models.dev](https://models.dev) | Fills gaps in price/context/capabilities for the same catalog IDs | No |
+
+- **Caching**: everything is cached locally in the plugin's own data folder. Each source refreshes **at most once a day** on open; **Update data** forces it. A built-in LMArena snapshot (2026-12-24) is used as a fallback until the first successful collection.
+- **Failures never destroy good data**: if a source fails, the previous cache is kept, and the status chips / Help screen say exactly what failed and why.
+- **Attribution**: benchmark intelligence and speed data by [Artificial Analysis](https://artificialanalysis.ai); human-preference data from the [LMArena](https://lmarena.ai) leaderboard dataset. Prices from OpenRouter/`models.dev` may change without notice.
+
+## Install
+
+Requirements: [OpenCode Desktop](https://opencode.ai) (GUI plugin contract 1.22+).
+
+1. Clone or download this repository anywhere, e.g. `C:\IA\opencode-models-panel` (the screenshots above came from Windows; macOS and Linux work the same way).
+2. Add the plugin folder to your global `opencode.jsonc` (usually `~/.config/opencode/opencode.jsonc`):
+
+```jsonc
+{
+  "plugins": ["C:\\IA\\opencode-models-panel\\plugin"]
+}
+```
+
+3. Restart OpenCode Desktop. On first run the app asks you to enable the plugin and lists the permissions it requests: `network` (public APIs above) and `secrets` (storing your API keys in the OS keychain).
+4. Click **Models** in the sidebar.
+
+## Integrations & API keys (optional but recommended)
+
+The panel works out of the box with public data. Three **optional integrations** make it better:
+
+| Key | Unlocks | Where to get it |
+| --- | --- | --- |
+| `ARTIFICIAL_ANALYSIS_API_KEY` | Intelligence index + speed/TTFT data (this is the only key that adds *new* data) | [artificialanalysis.ai](https://artificialanalysis.ai) — free tier, 100 requests/day |
+| `HUGGING_FACE_TOKEN` | Slightly higher rate limits when collecting the LMArena leaderboard | [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) |
+| `OPENROUTER_API_KEY` | Higher rate limits for the OpenRouter public catalog | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
+
+**How to set them up:**
+
+1. Copy the example file `plugin/secrets/secrets-import.example.json` to `plugin/secrets/secrets-import.json`.
+2. Paste your keys between the quotes.
+3. Reopen OpenCode. The plugin copies the values into the **OS secure vault** (Windows Credential Manager / macOS Keychain) via OpenCode's secrets service; the local file is never deleted, sent anywhere, or committed (it is in `.gitignore`).
+
+The Help screen only ever shows **configured / not configured** — never a key value. No key is written to the cache, logs or reports. See [`docs/fontes.md`](docs/fontes.md) (Portuguese) for the full privacy notes.
+
+## Privacy
+
+- No telemetry. No scraping. No accounts. Only `GET` requests to the public endpoints listed above.
+- Your model list stays on your machine (local cache in the plugin's data folder).
+- API keys live in the OS keychain (or, as a fallback, in the local `plugin/secrets/secrets-import.json` file that Git ignores).
+- "Use this model" only switches the active session's composer after an explicit confirmation.
+
+## Uninstall
+
+Turn the plugin off in **Settings › Plugins**, or remove the entry from the `plugins` list in `opencode.jsonc`, or delete the folder. Plugin data (cache) can be deleted from `plugin-data/modelos` — nothing else is left behind.
+
+## Development
+
+```bash
+node tests/run-tests.js   # 39 unit tests (classification, pricing, ranking, cache, sources, i18n defaults)
+node tests/smoke.js       # full review over your real local cache: all profiles × sorts × scenarios
+```
+
+```
+plugin/
+  plugin.toml     manifest (id "modelos", contract 1.22, capabilities: network + secrets)
+  init.js         panel/slot/command registration, cache, secrets, actions
+  ui.js           screens: list, details, compare, help (bilingual)
+  core/           util, format, i18n (PT/EN), normalize, classify, pricing, rank, aa, lmarena, sources, catalog
+  manual/         curated tables: name aliases, plan providers, built-in LMArena snapshot
+  secrets/        local API keys (git-ignored) + example template
+docs/             formula.md, fontes.md, screenshots/
+tests/            run-tests.js, smoke.js
+```
+
+Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Adding a language is one dictionary object in `plugin/core/i18n.js`.
+
+## License
+
+[MIT](LICENSE) — with explicit attribution to [Artificial Analysis](https://artificialanalysis.ai), [LMArena](https://lmarena.ai)/Hugging Face, [OpenRouter](https://openrouter.ai) and [models.dev](https://models.dev) for the public data this panel displays.

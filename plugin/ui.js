@@ -1,0 +1,1157 @@
+"use strict";
+
+// Interface do painel "Modelos" — bilíngue (pt/en).
+// Recebe o objeto `env` criado em init.js:
+// { ui, state, prefs, changed, searchEditor, getView, actions, strings, lang, prefsVersion, now }.
+
+const fmt = require("./core/format.js");
+const pricing = require("./core/pricing.js");
+const rank = require("./core/rank.js");
+const { LM_CATEGORIES } = require("./core/lmarena.js");
+const { normText } = require("./core/util.js");
+const { PT, fill } = require("./core/i18n.js");
+
+const TAB_IDS = ["todos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos"];
+
+function shortDate(value) {
+  if (value == null) return "—";
+  if (typeof value === "string") {
+    const m = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[3] + "/" + m[2] : value;
+  }
+  const s = fmt.fmtDate(value);
+  return s.length === 10 ? s.slice(0, 5) : s;
+}
+
+function round0(v) {
+  return v == null ? "—" : String(Math.round(v));
+}
+
+function joinBullets(lines) {
+  return lines.filter(Boolean).join(" · ");
+}
+
+/** Cor da nota 0–100: verde (≥80), destaque (≥60), neutro (≥40), amarelo (<40). */
+function scoreTone(v) {
+  if (v == null) return "neutral";
+  if (v >= 80) return "success";
+  if (v >= 60) return "accent";
+  if (v >= 40) return "neutral";
+  return "warning";
+}
+
+/** Selo da nota com cor ("92/100" ou "Sem benchmark"). */
+function scoreBadgeNode(ui, S, v, key) {
+  if (v == null) return ui.badge({ key: key, text: S.card.semBenchmark, variant: "subtle" });
+  return ui.badge({ key: key, text: round0(v) + "/100", variant: scoreTone(v), mono: true });
+}
+
+/** Idade dos dados com textos do idioma ativo. */
+function ageOf(fromMs, nowMs, S) {
+  if (!fromMs) return S.age.never;
+  const diff = Math.max(0, nowMs - fromMs);
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return S.age.now;
+  if (min < 60) return fill(S.age.min, { n: min });
+  const h = Math.floor(min / 60);
+  if (h < 24) return fill(S.age.h, { n: h });
+  const d = Math.floor(h / 24);
+  return d === 1 ? S.age.day : fill(S.age.days, { n: d });
+}
+
+function scenarioLabelOf(S, scenario) {
+  return S.scenarios[scenario.id] || scenario.label;
+}
+
+function profileLabelOf(S, profileId) {
+  return (S.profiles[profileId] && S.profiles[profileId].label) || profileId;
+}
+
+// ---------------------------------------------------------------------------
+// Entrada do painel
+// ---------------------------------------------------------------------------
+
+function renderPanel(view, env) {
+  const version =
+    String(env.changed.Version()) + ":" + env.searchEditor.Version() + ":" + String(env.prefsVersion()) + ":" + String(env.state.screen);
+  return view.Memo("modelos-panel", version, () => {
+    try {
+      const s = env.state.screen;
+      if (s === "detalhe") return renderDetail(env.ui, env);
+      if (s === "comparar") return renderCompare(env.ui, env);
+      if (s === "ajuda") return renderHelp(env.ui, env);
+      return renderList(env.ui, env);
+    } catch (err) {
+      const ui = env.ui;
+      const S = env.strings;
+      return ui.col({ w: "full", h: "full", pad: 18, gap: 8 }, [
+        ui.text(S.errors.panel, { size: 14, weight: "semibold", color: "status-danger" }),
+        ui.text(String((err && err.message) || err), { size: 12, selectable: true, wrap: true }),
+        ui.button({ text: S.errors.back, size: "small", onPress: () => env.actions.back() }),
+      ]);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Lista principal
+// ---------------------------------------------------------------------------
+
+function filterBase(models, prefs, searchText) {
+  const q = normText(searchText);
+  const terms = q ? q.split(" ") : [];
+  const f = prefs.filters || {};
+  return models.filter((m) => {
+    if (f.provider && f.provider !== "all" && m.providerId !== f.provider) return false;
+    if (f.minContext && !(m.limit.context != null && m.limit.context >= f.minContext)) return false;
+    if (f.tools && !m.capabilities.tools) return false;
+    if (f.vision && !m.capabilities.vision) return false;
+    if (terms.length) {
+      const hay = normText(m.name + " " + m.fullId + " " + m.providerLabel);
+      for (const t of terms) if (!hay.includes(t)) return false;
+    }
+    return true;
+  });
+}
+
+function byTab(models, tab, favs) {
+  switch (tab) {
+    case "gratuitos":
+      return models.filter((m) => m.className === "free");
+    case "pagos":
+      return models.filter((m) => m.className === "paid");
+    case "assinatura":
+      return models.filter((m) => m.className === "plan");
+    case "conectados":
+      return models.filter((m) => m.connected);
+    case "favoritos":
+      return models.filter((m) => favs.includes(m.key));
+    default:
+      return models;
+  }
+}
+
+function renderList(ui, env) {
+  const S = env.strings;
+  const data = env.getView();
+  const prefs = env.prefs;
+  const state = env.state;
+  const actions = env.actions;
+
+  if (!data) {
+    return ui.col({ w: "full", h: "full", pad: 24, gap: 8, align: "center", justify: "center" }, [
+      ui.text(S.list.loading, { size: 13, color: "text-weak" }),
+    ]);
+  }
+
+  if (!data.models.length) {
+    return ui.col({ w: "full", h: "full", pad: 24, gap: 10, align: "center", justify: "center" }, [
+      ui.icon("models", { size: 28, color: "text-weaker" }),
+      ui.text(S.list.emptyTitle, { size: 15, weight: "semibold" }),
+      ui.text(S.list.emptyBody, { size: 12, color: "text-weak", wrap: true, textAlign: "center" }),
+      ui.button({ text: state.refreshing ? S.header.updating : S.header.update, icon: "refresh", variant: "primary", loading: state.refreshing, onPress: () => actions.refresh() }),
+      ui.text(
+        state.progress ? fill(S.status.updating, { detail: state.progress.label + (state.progress.detail ? " — " + state.progress.detail : "") }) : state.report ? lastReportSummary(state.report) : "",
+        { size: 11, color: "text-weaker", wrap: true, textAlign: "center" }
+      ),
+    ]);
+  }
+
+  const scenario = pricing.getScenario(prefs.scenario);
+  const evaluation = rank.evaluate(data.models, {
+    profileId: prefs.profile,
+    input: prefs.tokensIn,
+    output: prefs.tokensOut,
+    fx: prefs.fx,
+  });
+  const profile = evaluation.profile;
+  const base = filterBase(data.models, prefs, env.searchEditor.Text());
+  const counts = {
+    todos: base.length,
+    gratuitos: base.filter((m) => m.className === "free").length,
+    pagos: base.filter((m) => m.className === "paid").length,
+    assinatura: base.filter((m) => m.className === "plan").length,
+    conectados: base.filter((m) => m.connected).length,
+    favoritos: base.filter((m) => prefs.fav.includes(m.key)).length,
+  };
+  const shown = rank.sortModels(byTab(base, prefs.tab, prefs.fav), prefs.sort, evaluation);
+  const frontier = rank.efficientFrontier(shown, evaluation);
+  const ctx = {
+    scenario: scenario,
+    profile: profile,
+    sort: prefs.sort,
+    tokensIn: prefs.tokensIn,
+    tokensOut: prefs.tokensOut,
+    fx: prefs.fx,
+    sortLabel: (S.sorts[prefs.sort] && S.sorts[prefs.sort].label) || prefs.sort,
+  };
+
+  // ---------------- Cabeçalho fixo ----------------
+  const header = [];
+  const lang = env.lang();
+
+  header.push(
+    ui.row({ w: "full", align: "center", gap: 8 }, [
+      ui.box({ w: 26, h: 26, fill: "accent-subtle", radius: 7, center: true }, [ui.icon("models", { size: 15, color: "accent" })]),
+      ui.text(S.reg.panelTitle, { size: 16, weight: "semibold", color: "text-strong" }),
+      ui.text(S.header.subtitle, { size: 11, color: "text-weaker", grow: 1, truncate: true, noWrap: true }),
+      ui.pill({ key: "lang-pt", text: "PT", pressed: lang === "pt", onPress: () => actions.setLang("pt") }),
+      ui.pill({ key: "lang-en", text: "EN", pressed: lang === "en", onPress: () => actions.setLang("en") }),
+      prefs.cmp.length
+        ? ui.button({
+            text: fill(S.header.compare, { n: prefs.cmp.length }),
+            icon: "review-split",
+            size: "small",
+            variant: prefs.cmp.length >= 2 ? "primary" : "ghost",
+            onPress: () => actions.openCompare(),
+          })
+        : null,
+      ui.button({
+        text: state.refreshing ? S.header.updating : S.header.update,
+        icon: "refresh",
+        size: "small",
+        variant: "outline",
+        loading: state.refreshing,
+        onPress: () => actions.refresh(),
+      }),
+      ui.iconButton({ icon: "help", size: "small", variant: "ghost", help: S.header.help, onPress: () => actions.openHelp() }),
+    ])
+  );
+
+  header.push(statusBlock(ui, env, data));
+
+  // Busca + filtros
+  header.push(
+    ui.row({ w: "full", align: "center", gap: 6 }, [
+      ui.box({ grow: 1 }, [
+        ui.field({
+          editor: env.searchEditor,
+          placeholder: S.list.searchPlaceholder,
+          size: "small",
+          icon: "magnifying-glass",
+          clearable: true,
+          onSubmit: () => actions.rebuild(),
+        }),
+      ]),
+      ui.button({
+        text: activeFilterCount(prefs) ? fill(S.list.filtersCount, { n: activeFilterCount(prefs) }) : S.list.filters,
+        icon: "sliders",
+        size: "small",
+        variant: state.ui.filtersOpen ? "contrast" : "ghost",
+        pressed: !!state.ui.filtersOpen,
+        onPress: () => actions.toggleUi("filtersOpen"),
+      }),
+      ui.button({
+        text: S.list.criteria,
+        icon: "info",
+        size: "small",
+        variant: state.ui.criteriaOpen ? "contrast" : "ghost",
+        pressed: !!state.ui.criteriaOpen,
+        onPress: () => actions.toggleUi("criteriaOpen"),
+      }),
+    ])
+  );
+
+  if (state.ui.filtersOpen) header.push(filtersPanel(ui, env, data));
+  if (state.ui.criteriaOpen) header.push(criteriaPanel(ui, env, data, evaluation, frontier, scenario, profile));
+
+  // Abas
+  header.push(
+    ui.tabs({
+      items: TAB_IDS.map((id) => ({ id: id, label: S.tabs[id], badge: String(counts[id]) })),
+      value: prefs.tab,
+      variant: "pill",
+      size: "small",
+      onChange: (ev) => actions.setTab(ev.value),
+    })
+  );
+
+  // Perfil
+  header.push(
+    ui.row({ w: "full", align: "center", gap: 5, wrap: true }, [
+      ui.text(S.list.profileLabel, { size: 11, color: "text-weak" }),
+      ...rank.PROFILES.map((p) => ui.pill({ key: "prof-" + p.id, text: profileLabelOf(S, p.id), pressed: prefs.profile === p.id, onPress: () => actions.setProfile(p.id) })),
+    ])
+  );
+
+  // Ordenação
+  header.push(
+    ui.row({ w: "full", align: "center", gap: 5, wrap: true }, [
+      ui.text(S.list.sortLabel, { size: 11, color: "text-weak" }),
+      ...rank.SORTS.map((so) => ui.pill({ key: "sort-" + so.id, text: (S.sorts[so.id] && S.sorts[so.id].label) || so.id, pressed: prefs.sort === so.id, onPress: () => actions.setSort(so.id) })),
+    ])
+  );
+
+  header.push(
+    ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
+      ui.text(S.list.scenario, { size: 11, color: "text-weak" }),
+      ui.select({
+        value: prefs.scenario,
+        options: pricing.SCENARIOS.map((s) => ({
+          value: s.id,
+          label: fill(S.list.scenarioTokens, { label: scenarioLabelOf(S, s), in: fmt.fmtTokens(s.input), out: fmt.fmtTokens(s.output) }),
+        })),
+        onChange: (ev) => actions.setScenario(ev.value),
+      }),
+      ui.text(fill(S.list.showing, { shown: shown.length, total: data.models.length, profile: profileLabelOf(S, profile.id), sort: ctx.sortLabel }), {
+        size: 11,
+        color: "text-weaker",
+      }),
+    ])
+  );
+
+  const headerBox = ui.col({ w: "full", px: 12, pt: 10, pb: 8, gap: 7, border: "border-weak", borderWidth: 0 }, header);
+
+  // ---------------- Lista ----------------
+  if (!shown.length) {
+    return ui.col({ w: "full", h: "full", gap: 0 }, [headerBox, emptyTab(ui, env, prefs)]);
+  }
+
+  const list = ui.virtualList({
+    key: "modelos-list",
+    count: shown.length,
+    estimatedRowHeight: 178,
+    version: "models:" + env.changed.Version() + ":" + String(prefs.tab) + ":" + String(prefs.sort) + ":" + String(prefs.profile) + ":" + String(prefs.tokensIn) + ":" + String(prefs.tokensOut) + ":" + String(prefs.fx),
+    rowKey: (i) => shown[i].key,
+    gap: 8,
+    grow: 1,
+    w: "full",
+    px: 12,
+    pb: 12,
+    label: S.reg.panelTitle,
+    renderRow: (i) => renderCard(ui, env, shown[i], evaluation.byKey.get(shown[i].key), ctx, frontier),
+  });
+
+  return ui.col({ w: "full", h: "full", gap: 0 }, [headerBox, list]);
+}
+
+function lastReportSummary(report) {
+  const bad = report.filter((r) => r.status === "falhou" || r.status === "sem-chave" || r.status === "reserva");
+  if (!bad.length) return "";
+  return bad.map((r) => r.label + " — " + r.detail).join("; ").slice(0, 240);
+}
+
+function activeFilterCount(prefs) {
+  const f = prefs.filters || {};
+  let n = 0;
+  if (f.provider && f.provider !== "all") n++;
+  if (f.minContext) n++;
+  if (f.tools) n++;
+  if (f.vision) n++;
+  return n;
+}
+
+function statusBlock(ui, env, data) {
+  const S = env.strings;
+  const state = env.state;
+  const saved = data.savedAt;
+  const children = [];
+
+  if (state.refreshing) {
+    children.push(ui.text(fill(S.status.updating, { detail: state.progress ? state.progress.label + (state.progress.detail ? " — " + state.progress.detail : "") : "" }), { size: 11, color: "text-interactive" }));
+    children.push(ui.progressBar({ value: state.progress ? state.progress.step : 0, max: state.progress ? state.progress.total : 5, height: 3, tone: "accent" }));
+  } else {
+    children.push(ui.text(fill(S.status.updated, { date: fmt.fmtDateTime(saved), age: ageOf(saved, env.now(), S) }), { size: 11, color: "text-weak" }));
+  }
+
+  const chips = [];
+  const chip = (text, variant) => chips.push(ui.badge({ key: "chip-" + chips.length, text: text, variant: variant || "subtle" }));
+  const cat = data.catalog;
+  const catDate = fmt.fmtDate(cat.fetchedAt);
+  if (cat.source === "server") chip(fill(S.status.chips.catalog, { n: data.models.length, date: catDate }));
+  else if (cat.source === "models.list") chip(fill(S.status.chips.catalogList, { n: data.models.length, date: catDate }));
+  else if (cat.source === "seed") chip(fill(S.status.chips.catalogSeed, { date: catDate }), "warning");
+  else chip(S.status.chips.catalogNone, "warning");
+  if (data.aa.fetchedAt) chip(fill(S.status.chips.aa, { n: data.aa.count || 0, date: fmt.fmtDate(data.aa.fetchedAt) }));
+  else chip(S.status.chips.aaNone, "warning");
+  if (data.lm.date) chip(fill(data.lm.source === "embutido" ? S.status.chips.lmEmb : S.status.chips.lm, { date: fmt.fmtIsoDate(data.lm.date) }));
+  else chip(S.status.chips.lmNone, "warning");
+  if (data.md.fetchedAt) chip(fill(S.status.chips.md, { date: fmt.fmtDate(data.md.fetchedAt) }));
+  if (data.or.fetchedAt) chip(fill(S.status.chips.or, { date: fmt.fmtDate(data.or.fetchedAt) }));
+  children.push(ui.row({ w: "full", gap: 4, wrap: true, align: "center" }, chips));
+
+  const warn = [];
+  if (data.catalog.source === "seed") warn.push(fill(S.status.warnSeed, { date: fmt.fmtDate(data.catalog.fetchedAt) }));
+  if (data.lm.source === "embutido") warn.push(fill(S.status.warnLmEmb, { date: fmt.fmtIsoDate(data.lm.date) }));
+  if (state.report) {
+    const bad = state.report.filter((r) => r.status === "falhou" || r.status === "sem-chave");
+    if (bad.length) warn.push(fill(S.status.warnLast, { list: bad.map((r) => r.label.split(" (")[0] + " — " + r.detail).join("; ") }));
+  }
+  for (let i = 0; i < warn.length; i++) {
+    children.push(
+      ui.row({ key: "warn-" + i, gap: 4, align: "center" }, [
+        ui.icon("warning", { size: 12, color: "status-warning" }),
+        ui.text(warn[i], { size: 11, color: "text-weak", wrap: true, grow: 1 }),
+      ])
+    );
+  }
+  return ui.col({ w: "full", gap: 3 }, children);
+}
+
+function filtersPanel(ui, env, data) {
+  const S = env.strings;
+  const prefs = env.prefs;
+  const actions = env.actions;
+  const f = prefs.filters || {};
+  const providers = [{ value: "all", label: S.filters.providerAll }];
+  const seen = new Set();
+  for (const m of data.models) {
+    if (!seen.has(m.providerId)) {
+      seen.add(m.providerId);
+      providers.push({ value: m.providerId, label: m.providerLabel });
+    }
+  }
+  const ctxOptions = [{ value: "0", label: S.filters.ctxAny }].concat(
+    [32000, 128000, 200000, 400000, 1000000].map((n) => ({ value: String(n), label: fill(S.filters.ctx, { n: fmt.fmtTokens(n) }) }))
+  );
+  return ui.col({ w: "full", gap: 8, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [
+    ui.row({ w: "full", gap: 8, align: "center", wrap: true }, [
+      ui.col({ gap: 2, minW: 150, grow: 1 }, [
+        ui.text(S.filters.provider, { size: 11, color: "text-weak" }),
+        ui.select({ value: f.provider || "all", options: providers, onChange: (ev) => actions.setFilter({ provider: ev.value }) }),
+      ]),
+      ui.col({ gap: 2, minW: 150, grow: 1 }, [
+        ui.text(S.filters.minContext, { size: 11, color: "text-weak" }),
+        ui.select({
+          value: String(f.minContext || 0),
+          options: ctxOptions,
+          onChange: (ev) => actions.setFilter({ minContext: Number(ev.value) || 0 }),
+        }),
+      ]),
+    ]),
+    ui.row({ w: "full", gap: 12, align: "center", wrap: true }, [
+      ui.checkbox({ text: S.filters.tools, checked: !!f.tools, onChange: (ev) => actions.setFilter({ tools: !!ev.checked }) }),
+      ui.checkbox({ text: S.filters.vision, checked: !!f.vision, onChange: (ev) => actions.setFilter({ vision: !!ev.checked }) }),
+      ui.button({
+        text: S.filters.clear,
+        size: "small",
+        variant: "ghost",
+        disabled: !activeFilterCount(prefs) && !env.searchEditor.Text(),
+        onPress: () => actions.clearFilters(),
+      }),
+    ]),
+    ui.divider({}),
+    ui.text(S.filters.premissas, { size: 11, color: "text-weak" }),
+    ui.col({ gap: 2 }, [
+      ui.row({ w: "full", gap: 8, align: "center" }, [
+        ui.text(S.filters.input, { size: 11, color: "text-weak", w: 60 }),
+        ui.slider({ value: prefs.tokensIn, min: 500, max: 1000000, step: 500, grow: 1, size: "small", onChange: (ev) => actions.setTokens("tokensIn", Math.round(ev.numberValue), !!ev.committed) }),
+        ui.text(fmt.fmtTokens(prefs.tokensIn), { size: 11, mono: true, tabular: true, w: 66, textAlign: "end" }),
+      ]),
+      ui.row({ w: "full", gap: 8, align: "center" }, [
+        ui.text(S.filters.output, { size: 11, color: "text-weak", w: 60 }),
+        ui.slider({ value: prefs.tokensOut, min: 100, max: 200000, step: 100, grow: 1, size: "small", onChange: (ev) => actions.setTokens("tokensOut", Math.round(ev.numberValue), !!ev.committed) }),
+        ui.text(fmt.fmtTokens(prefs.tokensOut), { size: 11, mono: true, tabular: true, w: 66, textAlign: "end" }),
+      ]),
+      ui.row({ w: "full", gap: 8, align: "center" }, [
+        ui.text(S.filters.fx, { size: 11, color: "text-weak", w: 60 }),
+        ui.slider({ value: prefs.fx, min: 4, max: 8, step: 0.05, grow: 1, size: "small", onChange: (ev) => actions.setFx(Number(ev.numberValue), !!ev.committed) }),
+        ui.text("R$ " + fmt.fmtNumber(prefs.fx, 2), { size: 11, mono: true, tabular: true, w: 66, textAlign: "end" }),
+      ]),
+      ui.text(S.filters.fxNote, { size: 11, color: "text-weaker", wrap: true }),
+    ]),
+  ]);
+}
+
+function criteriaPanel(ui, env, data, evaluation, frontier, scenario, profile) {
+  const S = env.strings;
+  const prefs = env.prefs;
+  const sortId = prefs.sort;
+  const sortLabel = (S.sorts[sortId] && S.sorts[sortId].label) || sortId;
+  const sortHelp = (S.sorts[sortId] && S.sorts[sortId].help) || "";
+  const frontierList = frontier.length
+    ? frontier.map((p) => fill(S.criteria.frontierItem, { name: p.name, q: Math.round(p.quality), cost: p.cost === 0 ? S.criteria.frontierFree : fmt.fmtUsd(p.cost) })).join(", ")
+    : S.criteria.frontierNone;
+  const lines = [
+    fill(S.criteria.profile, { name: profileLabelOf(S, profile.id), text: (S.profiles[profile.id] && S.profiles[profile.id].text) || "" }),
+    fill(S.criteria.sort, { name: sortLabel, help: sortHelp }),
+    fill(S.criteria.formula, { ref: evaluation.ref != null ? fmt.fmtUsd(evaluation.ref) : "—" }),
+    S.criteria.cb,
+    S.criteria.dims,
+    fill(S.criteria.frontier, { list: frontierList }),
+  ];
+  return ui.col({ w: "full", gap: 4, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [
+    ...lines.map((l, i) => ui.text(l, { key: "crit-" + i, size: 11, color: "text-weak", wrap: true })),
+    ui.button({ text: S.criteria.seeHelp, size: "small", variant: "ghost", icon: "help", onPress: () => env.actions.openHelp() }),
+  ]);
+}
+
+function emptyTab(ui, env, prefs) {
+  const S = env.strings;
+  const actions = env.actions;
+  let msg = S.list.emptyFiltered;
+  if (prefs.tab === "assinatura") msg = S.list.emptyPlan;
+  else if (prefs.tab === "favoritos") msg = S.list.emptyFavs;
+  return ui.col({ w: "full", pad: 24, gap: 8, align: "center", justify: "center" }, [
+    ui.icon("magnifying-glass", { size: 22, color: "text-weaker" }),
+    ui.text(msg, { size: 12, color: "text-weak", wrap: true, textAlign: "center" }),
+    ui.button({ text: S.list.emptyClear, size: "small", variant: "ghost", onPress: () => actions.clearFilters() }),
+  ]);
+}
+
+// ---------------------------------------------------------------------------
+// Cartão de modelo
+// ---------------------------------------------------------------------------
+
+function sourceSuffix(m, data) {
+  const bits = [];
+  if (m.bench.lm) bits.push("LMArena " + shortDate(data.lm.date));
+  if (m.bench.aa) bits.push("AA " + shortDate(data.aa.fetchedAt));
+  return bits.length ? " (" + bits.join(" · ") + ")" : "";
+}
+
+function scenarioCostText(m, cost, scenario, tokensIn, tokensOut, Sx) {
+  const S = Sx || PT;
+  const label = scenarioLabelOf(S, scenario);
+  const toks = fmt.fmtTokens(tokensIn) + " / " + fmt.fmtTokens(tokensOut);
+  if (cost.kind === "free") return fill(S.scenario.free, { label: label, toks: toks });
+  if (cost.kind === "plan") return fill(S.scenario.plan, { label: label, toks: toks });
+  if (cost.kind === "router") return fill(S.scenario.router, { label: label, toks: toks });
+  if (cost.kind === "paid" && cost.usd != null) {
+    return fill(S.scenario.paid, {
+      label: label,
+      toks: toks,
+      usd: fmt.fmtUsd(cost.usd),
+      brl: fmt.fmtBrl(cost.brl),
+      tier: cost.tier && cost.tier.from > 0 ? fill(S.scenario.tierApplied, { from: fmt.fmtTokens(cost.tier.from) }) : "",
+    });
+  }
+  return fill(S.scenario.none, { label: label });
+}
+
+function priceLine(m, Sx) {
+  const S = Sx || PT;
+  if (m.className === "free") return S.price.free;
+  if (m.className === "plan") return S.price.plan;
+  if (m.router) return S.price.router;
+  if (m.basePrice) {
+    return (
+      fill(S.price.per1m, { in: fmt.fmtPrice(m.basePrice.input), out: fmt.fmtPrice(m.basePrice.output) }) +
+      (m.basePrice.multiTier ? fill(S.price.tiers, { n: m.tiers.length }) : "")
+    );
+  }
+  return S.price.none;
+}
+
+function scoreParts(m, Sx) {
+  const S = Sx || PT;
+  const d = m.dims || {};
+  const parts = [];
+  if (d.general != null) parts.push(S.dims.general + " " + round0(d.general));
+  if (d.writing != null) parts.push(S.dims.writing + " " + round0(d.writing));
+  if (d.coding != null) parts.push(S.dims.coding + " " + round0(d.coding));
+  if (d.agentic != null) parts.push(S.dims.agentic + " " + round0(d.agentic));
+  if (d.documents != null) parts.push(S.dims.documents + " " + round0(d.documents));
+  if (m.bench.speed != null) parts.push(S.dims.speed + " " + fmt.fmtSpeed(m.bench.speed));
+  return parts;
+}
+
+function renderCard(ui, env, m, e, ctx, frontier) {
+  const S = env.strings;
+  const prefs = env.prefs;
+  const actions = env.actions;
+  const fav = prefs.fav.includes(m.key);
+  const cmp = prefs.cmp.includes(m.key);
+  const onFrontier = !!(frontier && frontier.some((p) => p.key === m.key));
+  const parts = scoreParts(m, S);
+  const notesText = parts.length ? parts.join(" · ") + sourceSuffix(m, env.getView()) : S.card.semBenchmark;
+  const reason =
+    ctx.sort === "recomendado" && e
+      ? rank.shortReason(m, e, { id: ctx.profile.id, label: profileLabelOf(S, ctx.profile.id) }, scenarioLabelOf(S, ctx.scenario), S)
+      : "";
+  const limitText =
+    (m.limit.context != null ? fill(S.card.context, { v: fmt.fmtTokens(m.limit.context) }) : S.card.contextNone) +
+    (m.limit.output != null ? fill(S.card.outMax, { v: fmt.fmtTokens(m.limit.output) }) : "");
+
+  // ---- coluna da esquerda: identidade, preço e notas ----
+  const left = [];
+  left.push(
+    ui.row({ key: "badges", w: "full", align: "center", gap: 5, wrap: true }, [
+      ...m.badges.map((b, i) => ui.badge({ key: "b-" + i, text: b.text, variant: b.variant })),
+      ui.badge({ key: "b-conn", text: S.card.connected, variant: "subtle" }),
+      onFrontier ? ui.badge({ key: "b-front", text: S.card.frontier, variant: "accent" }) : null,
+    ])
+  );
+  left.push(ui.text(m.name, { key: "name", size: 15, weight: "semibold", color: "text-strong", noWrap: true, truncate: true }));
+  left.push(ui.text(m.fullId + "  ·  " + m.providerLabel, { key: "id", size: 11, mono: true, color: "text-weaker", noWrap: true, truncate: true, selectable: true }));
+  if (e && e.quality != null) {
+    left.push(ui.progressBar({ key: "qbar", value: e.quality, max: 100, height: 4, tone: scoreTone(e.quality), w: "full" }));
+  }
+  left.push(ui.text(priceLine(m, S) + " · " + limitText, { key: "price", size: 12, color: "text-base", noWrap: true, truncate: true }));
+  left.push(ui.text(notesText, { key: "notes", size: 11, color: parts.length ? "text-base" : "text-weaker", noWrap: true, truncate: true }));
+  if (reason) left.push(ui.text(fill(S.card.why, { reason: reason }), { key: "why", size: 11, color: "text-weak", noWrap: true, truncate: true }));
+
+  const capsRow = [];
+  if (m.capabilities.tools) capsRow.push(ui.badge({ key: "cap-tools", text: S.card.tools, variant: "subtle" }));
+  if (m.capabilities.vision) capsRow.push(ui.badge({ key: "cap-vision", text: S.card.vision, variant: "subtle" }));
+  if (m.capabilities.reasoning) capsRow.push(ui.badge({ key: "cap-reason", text: S.card.reasoning, variant: "subtle" }));
+  if (m.variants.length) capsRow.push(ui.text(m.variants.length === 1 ? fill(S.card.variantsOne, { n: m.variants.length }) : fill(S.card.variants, { n: m.variants.length }), { key: "cap-vars", size: 11, color: "text-weaker" }));
+  if (!capsRow.length) capsRow.push(ui.text(S.card.noCaps, { key: "cap-none", size: 11, color: "text-weaker" }));
+  left.push(ui.row({ key: "caps", w: "full", align: "center", gap: 5, wrap: true }, capsRow));
+  for (let i = 0; i < m.warnings.length; i++) {
+    left.push(
+      ui.row({ key: "w-" + i, w: "full", align: "center", gap: 4 }, [
+        ui.icon("warning", { size: 12, color: "status-warning" }),
+        ui.text(m.warnings[i], { size: 11, color: "text-weak", grow: 1, wrap: true }),
+      ])
+    );
+  }
+
+  // ---- quadro da direita: custo no cenário + nota ----
+  const cost = e ? e.cost : null;
+  let costMain = "—";
+  let costMainColor = "text-strong";
+  let costSub = "";
+  if (cost) {
+    if (cost.kind === "free") {
+      costMain = S.card.cost.freeMain;
+      costMainColor = "status-success";
+      costSub = S.card.cost.freeSub;
+    } else if (cost.kind === "plan") {
+      costMain = S.card.cost.planMain;
+      costMainColor = "accent";
+      costSub = S.card.cost.planSub;
+    } else if (cost.kind === "router") {
+      costMain = S.card.cost.routerMain;
+      costMainColor = "status-warning";
+      costSub = S.card.cost.routerSub;
+    } else if (cost.usd != null) {
+      costMain = fmt.fmtUsd(cost.usd);
+      costSub = fill(S.card.cost.paidSub, { brl: fmt.fmtBrl(cost.brl) }) + (cost.tier && cost.tier.from > 0 ? S.card.cost.paidTier : "");
+    } else {
+      costMain = S.card.cost.noneMain;
+      costMainColor = "text-weaker";
+    }
+  }
+  const rightBox = ui.col({ key: "costbox", w: 168, pad: 9, gap: 3, fill: "surface-2", radius: 8 }, [
+    ui.text(scenarioLabelOf(S, ctx.scenario), { key: "cl", size: 10, color: "text-weaker", noWrap: true, truncate: true }),
+    ui.text(costMain, { key: "cv", size: 15, weight: "semibold", color: costMainColor, noWrap: true, truncate: true }),
+    ui.text(costSub, { key: "cs", size: 10, color: "text-weaker", noWrap: true, truncate: true }),
+    ui.divider({ key: "cd" }),
+    ui.row({ key: "cr", w: "full", align: "center", gap: 4 }, [
+      ui.text(S.card.note, { key: "crl", size: 10, color: "text-weaker", grow: 1, noWrap: true }),
+      scoreBadgeNode(ui, S, e ? e.quality : null, "crb"),
+    ]),
+  ]);
+
+  return ui.col(
+    {
+      key: m.key,
+      w: "full",
+      pad: 11,
+      gap: 6,
+      fill: "surface-1",
+      border: "border-weak",
+      radius: 10,
+      hover: "surface-hover",
+    },
+    [
+      ui.row({ key: "cols", w: "full", gap: 10, align: "stretch" }, [
+        ui.col({ key: "left", grow: 1, minW: 0, gap: 4 }, left),
+        rightBox,
+      ]),
+      ui.row({ key: "actions", w: "full", align: "center", gap: 5, wrap: true }, [
+        ui.button({ key: "use", text: S.card.use, icon: "check", variant: "primary", size: "small", onPress: () => actions.useModel(m.key) }),
+        ui.button({ key: "detail", text: S.card.details, icon: "info", variant: "neutral", size: "small", onPress: () => actions.openDetail(m.key) }),
+        ui.button({ key: "copy", text: S.card.copyId, icon: "copy", variant: "ghost", size: "small", onPress: () => actions.copyId(m.fullId) }),
+        ui.button({
+          key: "cmp",
+          text: cmp ? S.card.comparing : S.card.compare,
+          icon: cmp ? "check" : "plus",
+          variant: cmp ? "outline" : "ghost",
+          size: "small",
+          pressed: cmp,
+          onPress: () => actions.toggleCompare(m.key),
+        }),
+        ui.button({
+          key: "fav",
+          text: fav ? S.card.favIn : S.card.fav,
+          icon: fav ? "check" : "plus",
+          variant: fav ? "outline" : "ghost",
+          size: "small",
+          pressed: fav,
+          onPress: () => actions.toggleFav(m.key),
+        }),
+      ]),
+    ]
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tela de detalhes
+// ---------------------------------------------------------------------------
+
+function sectionTitle(ui, text, extra) {
+  return ui.row({ w: "full", align: "center", gap: 6 }, [
+    ui.text(text, { size: 13, weight: "semibold", color: "text-strong", grow: 1 }),
+    extra || null,
+  ]);
+}
+
+function renderDetail(ui, env) {
+  const S = env.strings;
+  const data = env.getView();
+  const prefs = env.prefs;
+  const actions = env.actions;
+  const m = data && data.byKey.get(env.state.detailKey);
+  if (!m) {
+    return ui.col({ w: "full", h: "full", pad: 16, gap: 8 }, [
+      ui.text(S.detail.notFound, { size: 13 }),
+      ui.button({ text: S.detail.back, icon: "arrow-left", size: "small", onPress: () => actions.back() }),
+    ]);
+  }
+  const evaluation = rank.evaluate(data.models, { profileId: prefs.profile, input: prefs.tokensIn, output: prefs.tokensOut, fx: prefs.fx });
+  const e = evaluation.byKey.get(m.key);
+  const fav = prefs.fav.includes(m.key);
+  const cmp = prefs.cmp.includes(m.key);
+  const variant = env.state.detailVariant || "";
+  const scenario = pricing.getScenario(prefs.scenario);
+
+  const children = [];
+
+  children.push(
+    ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
+      ui.button({ text: S.detail.back, icon: "arrow-left", size: "small", variant: "ghost", onPress: () => actions.back() }),
+      ui.text(m.name, { size: 16, weight: "semibold", color: "text-strong", grow: 1, wrap: true }),
+      ...m.badges.map((b, i) => ui.badge({ key: "b-" + i, text: b.text, variant: b.variant })),
+    ])
+  );
+  children.push(
+    ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
+      ui.button({ text: S.card.use, icon: "check", variant: "primary", size: "small", onPress: () => actions.useModel(m.key, variant || null) }),
+      ui.button({ text: S.card.copyId, icon: "copy", size: "small", variant: "neutral", onPress: () => actions.copyId(m.fullId) }),
+      ui.button({
+        text: cmp ? S.card.comparing : S.card.compare,
+        icon: cmp ? "check" : "plus",
+        size: "small",
+        variant: cmp ? "outline" : "ghost",
+        pressed: cmp,
+        onPress: () => actions.toggleCompare(m.key),
+      }),
+      ui.button({
+        text: fav ? S.card.favIn : S.card.fav,
+        icon: fav ? "check" : "plus",
+        size: "small",
+        variant: fav ? "outline" : "ghost",
+        pressed: fav,
+        onPress: () => actions.toggleFav(m.key),
+      }),
+      ui.button({ text: S.detail.seeList, icon: "models", size: "small", variant: "ghost", onPress: () => actions.back() }),
+    ])
+  );
+  children.push(
+    ui.col({ w: "full", pad: 8, gap: 2, fill: "surface-1", radius: 8, border: "border-weak" }, [
+      ui.text(m.fullId, { size: 12, mono: true, selectable: true, wrap: true }),
+      ui.text(fill(S.detail.provider, { p: m.providerLabel, id: m.id }) + (m.released ? fill(S.detail.released, { date: fmt.fmtDate(m.released) }) : ""), {
+        size: 11,
+        color: "text-weak",
+        wrap: true,
+      }),
+    ])
+  );
+
+  // Preço
+  const priceBits = [];
+  if (m.className === "free") priceBits.push(S.detail.free);
+  if (m.className === "plan") priceBits.push(S.detail.plan);
+  if (m.router) priceBits.push(S.detail.router);
+  if (m.tiers.length) {
+    m.tiers.forEach((t, i) => {
+      const next = m.tiers[i + 1] ? m.tiers[i + 1].from : null;
+      let range;
+      if (t.from === 0) range = next ? fill(S.detail.tierUpTo, { to: fmt.fmtTokens(next) }) : S.detail.tierAny;
+      else if (next) range = fill(S.detail.tierFromTo, { from: fmt.fmtTokens(t.from), to: fmt.fmtTokens(next) });
+      else range = fill(S.detail.tierAbove, { from: fmt.fmtTokens(t.from) });
+      priceBits.push(
+        fill(S.detail.tierLine, { range: range, in: fmt.fmtPrice(t.input), out: fmt.fmtPrice(t.output) }) + (t.cacheRead != null ? fill(S.detail.cacheRead, { v: fmt.fmtPrice(t.cacheRead) }) : "")
+      );
+    });
+  } else if (m.className === "paid" && !m.router) {
+    priceBits.push(S.detail.priceNone);
+  }
+  const priceDate = m.priceSource === "models.dev" ? data.md.fetchedAt : data.catalog.fetchedAt;
+  priceBits.push(fill(S.detail.priceSource, { src: m.priceSource || S.detail.notInformed }) + (priceDate ? fill(S.detail.obtained, { date: fmt.fmtDate(priceDate) }) : ""));
+
+  children.push(ui.col({ w: "full", gap: 3, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [sectionTitle(ui, S.detail.priceTitle), ...priceBits.map((l, i) => ui.text(l, { key: "p-" + i, size: 12, wrap: true }))]));
+
+  // Cenários
+  const scenRows = [];
+  pricing.SCENARIOS.forEach((s) => {
+    const c = pricing.costWithBrl(m, s.input, s.output, prefs.fx);
+    const prefix = scenarioLabelOf(S, s) + " (" + fmt.fmtTokens(s.input) + " / " + fmt.fmtTokens(s.output) + "): ";
+    scenRows.push(
+      ui.row({ key: s.id, w: "full", gap: 8, align: "center" }, [
+        ui.text(scenarioLabelOf(S, s), { size: 12, w: 170 }),
+        ui.text(fill(S.detail.tokens, { in: fmt.fmtTokens(s.input), out: fmt.fmtTokens(s.output) }), { size: 11, color: "text-weak", w: 130 }),
+        ui.text(scenarioCostText(m, c, s, s.input, s.output, S).replace(prefix, ""), { size: 12, grow: 1, wrap: true }),
+      ])
+    );
+  });
+  if (e) {
+    scenRows.push(
+      ui.text(
+        fill(S.detail.customLine, { toks: fmt.fmtTokens(prefs.tokensIn) + " / " + fmt.fmtTokens(prefs.tokensOut), cost: scenarioCostText(m, e.cost, scenario, prefs.tokensIn, prefs.tokensOut, S), fx: fmt.fmtNumber(prefs.fx, 2) }),
+        { size: 11, color: "text-weak", wrap: true }
+      )
+    );
+  }
+  children.push(ui.col({ w: "full", gap: 4, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [sectionTitle(ui, S.detail.scenTitle), ...scenRows]));
+
+  // Contexto e capacidades
+  const capBits = [];
+  capBits.push(m.capabilities.tools ? S.detail.toolsYes : S.detail.toolsNo);
+  capBits.push(m.capabilities.vision ? S.detail.visionYes : S.detail.visionNo);
+  capBits.push(m.capabilities.reasoning ? S.detail.reasoningYes : S.detail.reasoningNo);
+  if (m.capabilities.structured) capBits.push(S.detail.structured);
+  if (m.capabilities.input.length) capBits.push(fill(S.detail.inputs, { list: m.capabilities.input.join(", ") }));
+  const limBits = [
+    fill(S.detail.contextLine, { v: fmt.fmtTokens(m.limit.context), n: fmt.fmtInt(m.limit.context), src: m.limit.contextSource ? S.detail.srcSep + m.limit.contextSource : "" }),
+    fill(S.detail.outLine, { v: fmt.fmtTokens(m.limit.output), n: fmt.fmtInt(m.limit.output), src: m.limit.outputSource ? S.detail.srcSep + m.limit.outputSource : "" }),
+  ];
+  const varPills = [ui.pill({ key: "v-default", text: S.detail.variantDefault, pressed: variant === "", onPress: () => actions.setDetailVariant("") })];
+  m.variants.forEach((v) => varPills.push(ui.pill({ key: "v-" + v, text: String(v), pressed: variant === v, onPress: () => actions.setDetailVariant(v) })));
+  children.push(
+    ui.col({ w: "full", gap: 4, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [
+      sectionTitle(ui, S.detail.capsTitle),
+      ...limBits.map((l, i) => ui.text(l, { key: "l-" + i, size: 12, wrap: true })),
+      ui.text(capBits.join(" · "), { size: 12, wrap: true }),
+      ui.text(S.detail.variantHint, { size: 11, color: "text-weak" }),
+      ui.row({ w: "full", gap: 5, wrap: true, align: "center" }, varPills),
+    ])
+  );
+
+  // Benchmarks
+  const benchCols = [];
+  if (m.bench.lm) {
+    benchCols.push(ui.text(fill(S.detail.lmTitle, { mode: data.lm.source === "embutido" ? S.detail.lmEmb : S.detail.lmCollected }), { size: 12, weight: "medium" }));
+    LM_CATEGORIES.forEach((spec) => {
+      const h = m.bench.lm.hits[spec.id];
+      if (!h) return;
+      const catLabel = (S.tabs[spec.id] && (S.tabs[spec.id] === S.tabs.agentic ? S.compare.rows.agentic : null)) || spec.label;
+      benchCols.push(
+        ui.text(
+          fill(S.detail.lmRow, {
+            cat: catLabel,
+            v: h.metric === "score" ? fmt.fmtNumber(h.value, 3) : fmt.fmtInt(h.value),
+            rank: h.rank != null ? fill(S.detail.rank, { r: h.rank }) : "",
+            p: round0(h.percentile),
+            kind: h.metric === "score" ? S.detail.sessions : S.detail.votes,
+            n: fmt.fmtInt(h.n),
+            name: h.name,
+            date: fmt.fmtIsoDate(h.date),
+          }),
+          { size: 11, wrap: true, color: "text-base" }
+        )
+      );
+    });
+    benchCols.push(ui.text(fill(S.detail.via, { via: m.bench.lm.via }), { size: 11, color: "text-weak", wrap: true }));
+  } else {
+    benchCols.push(ui.text(S.detail.lmNone, { size: 12, color: "text-weak" }));
+  }
+  if (m.bench.aa) {
+    const a = m.bench.aa;
+    benchCols.push(ui.text(fill(S.detail.aaTitle, { v: data.aa.indexVersion || "?", date: fmt.fmtDate(data.aa.fetchedAt) }), { size: 12, weight: "medium", wrap: true }));
+    benchCols.push(
+      ui.text(fill(S.detail.aaVariant, { name: a.name, among: a.variantCount > 1 ? fill(S.detail.aaAmong, { n: a.variantCount }) : "", maker: a.creator || "—" }), { size: 11, wrap: true })
+    );
+    if (a.intelligence != null) benchCols.push(ui.text(fill(S.detail.aaIntel, { v: a.intelligence, p: round0(m.bench.percentiles.aaIntelligence) }), { size: 11, wrap: true }));
+    else benchCols.push(ui.text(S.detail.aaIntelNone, { size: 11, wrap: true, color: "text-weak" }));
+    benchCols.push(
+      ui.text(
+        fill(S.detail.aaIndexes, {
+          v:
+            a.coding == null && a.agentic == null
+              ? S.detail.aaIndexesNone
+              : fill(S.detail.aaIndexesVals, { c: a.coding == null ? "—" : a.coding, a: a.agentic == null ? "—" : a.agentic }),
+        }),
+        { size: 11, wrap: true }
+      )
+    );
+    if (a.speed != null) benchCols.push(ui.text(fill(S.detail.aaSpeed, { v: fmt.fmtSpeed(a.speed) }), { size: 11, wrap: true }));
+    if (a.ttft != null) benchCols.push(ui.text(fill(S.detail.aaTtft, { v: fmt.fmtTtft(a.ttft) }), { size: 11, wrap: true }));
+    if (a.inputPrice != null || a.outputPrice != null)
+      benchCols.push(ui.text(fill(S.detail.aaPrice, { in: fmt.fmtPrice(a.inputPrice), out: fmt.fmtPrice(a.outputPrice) }), { size: 11, wrap: true }));
+    benchCols.push(ui.text(fill(S.detail.via, { via: a.via }), { size: 11, color: "text-weak", wrap: true }));
+  } else {
+    benchCols.push(ui.text(S.detail.aaNone, { size: 12, color: "text-weak" }));
+  }
+  const dimLine = scoreParts(m, S);
+  benchCols.push(ui.text(dimLine.length ? fill(S.detail.dimsLine, { parts: dimLine.join(" · ") }) : S.detail.dimsNone, { size: 11, color: "text-weak", wrap: true }));
+  children.push(ui.col({ w: "full", gap: 4, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [sectionTitle(ui, S.detail.benchTitle), ...benchCols]));
+
+  // Avisos
+  if (m.warnings.length) {
+    children.push(
+      ui.col({ w: "full", gap: 3, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [
+        sectionTitle(ui, S.detail.warnTitle),
+        ...m.warnings.map((w, i) =>
+          ui.row({ key: "w-" + i, w: "full", align: "center", gap: 4 }, [ui.icon("warning", { size: 12, color: "status-warning" }), ui.text(w, { size: 12, color: "text-weak", grow: 1, wrap: true })])
+        ),
+      ])
+    );
+  }
+
+  return ui.col({ w: "full", h: "full", scrollY: true, pad: 14, gap: 10, fill: "bg-base" }, children);
+}
+
+// ---------------------------------------------------------------------------
+// Comparação (2 a 3 modelos)
+// ---------------------------------------------------------------------------
+
+/** Célula de nota para a comparação: número + barra fina colorida. */
+function scoreBarCell(ui, S, v) {
+  if (v == null) return ui.text("—", { size: 12 });
+  return ui.col({ gap: 2, grow: 1 }, [
+    ui.text(round0(v) + "/100", { size: 12, mono: true, tabular: true }),
+    ui.progressBar({ value: v, max: 100, height: 4, tone: scoreTone(v), w: "full" }),
+  ]);
+}
+
+function compareRow(ui, label, cells) {
+  return ui.row({ w: "full", gap: 8, align: "start" }, [
+    ui.text(label, { size: 11, color: "text-weak", w: 136, wrap: true }),
+    ...cells.map((c, i) =>
+      c !== null && typeof c === "object" ? c : ui.text(c == null ? "—" : String(c), { key: "c-" + i, size: 12, grow: 1, wrap: true, selectable: true })
+    ),
+  ]);
+}
+
+function renderCompare(ui, env) {
+  const S = env.strings;
+  const data = env.getView();
+  const prefs = env.prefs;
+  const actions = env.actions;
+  const keys = prefs.cmp.filter((k) => data && data.byKey.has(k));
+  if (keys.length < 2) {
+    return ui.col({ w: "full", h: "full", pad: 18, gap: 10 }, [
+      ui.button({ text: S.detail.back, icon: "arrow-left", size: "small", variant: "ghost", onPress: () => actions.back() }),
+      ui.text(S.compare.needTitle, { size: 15, weight: "semibold" }),
+      ui.text(S.compare.needBody, { size: 12, color: "text-weak", wrap: true }),
+    ]);
+  }
+  const models = keys.map((k) => data.byKey.get(k));
+  const evaluation = rank.evaluate(data.models, { profileId: prefs.profile, input: prefs.tokensIn, output: prefs.tokensOut, fx: prefs.fx });
+  const scenario = pricing.getScenario(prefs.scenario);
+  const R = S.compare.rows;
+
+  const headCells = models.map((m) =>
+    ui.col({ key: "h-" + m.key, grow: 1, gap: 4, minW: 0 }, [
+      ui.text(m.name, { size: 13, weight: "semibold", color: "text-strong", wrap: true }),
+      ui.row({ gap: 4, wrap: true }, m.badges.map((b, i) => ui.badge({ key: "b-" + i, text: b.text, variant: b.variant }))),
+      ui.row({ gap: 4, wrap: true }, [
+        ui.button({ text: S.compare.use, icon: "check", size: "small", variant: "primary", onPress: () => actions.useModel(m.key) }),
+        ui.button({ text: S.compare.details, size: "small", variant: "ghost", onPress: () => actions.openDetail(m.key) }),
+        ui.iconButton({ icon: "close", size: "small", variant: "ghost", help: S.compare.remove, onPress: () => actions.removeCompare(m.key) }),
+      ]),
+    ])
+  );
+
+  const rows = [];
+  rows.push(ui.row({ w: "full", gap: 8, align: "start" }, [ui.text(R.model, { size: 11, color: "text-weak", w: 136 }), ...headCells]));
+
+  const priceCell = (m) => {
+    if (m.className === "free") return R.free;
+    if (m.className === "plan") return R.plan;
+    if (m.router) return R.router;
+    if (!m.basePrice) return R.priceNone;
+    return fmt.fmtPrice(m.basePrice.input) + " / " + fmt.fmtPrice(m.basePrice.output) + (m.basePrice.multiTier ? fill(R.firstTier, { n: m.tiers.length }) : "");
+  };
+  const costCell = (m) => {
+    const e = evaluation.byKey.get(m.key);
+    if (!e) return "—";
+    const c = e.cost;
+    if (c.kind === "free") return R.costFree;
+    if (c.kind === "plan") return R.costPlan;
+    if (c.kind === "router") return R.costRouter;
+    if (c.usd == null) return R.costNone;
+    return fmt.fmtUsd(c.usd) + " ≈ " + fmt.fmtBrl(c.brl);
+  };
+
+  rows.push(compareRow(ui, R.id, models.map((m) => m.fullId)));
+  rows.push(compareRow(ui, R.provider, models.map((m) => m.providerLabel)));
+  rows.push(compareRow(ui, R.price, models.map(priceCell)));
+  rows.push(compareRow(ui, fill(R.cost, { sc: scenarioLabelOf(S, scenario) }), models.map(costCell)));
+  rows.push(compareRow(ui, R.ctx, models.map((m) => (m.limit.context != null ? fmt.fmtTokens(m.limit.context) : "—"))));
+  rows.push(compareRow(ui, R.out, models.map((m) => (m.limit.output != null ? fmt.fmtTokens(m.limit.output) : "—"))));
+  rows.push(compareRow(ui, R.general, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.general : null))));
+  rows.push(compareRow(ui, R.writing, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.writing : null))));
+  rows.push(compareRow(ui, R.coding, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.coding : null))));
+  rows.push(compareRow(ui, R.agentic, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.agentic : null))));
+  rows.push(compareRow(ui, R.documents, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.documents : null))));
+  rows.push(compareRow(ui, R.speed, models.map((m) => (m.bench.speed != null ? fill(R.speedCell, { v: fmt.fmtSpeed(m.bench.speed), t: fmt.fmtTtft(m.bench.ttft) }) : R.speedNone))));
+  rows.push(compareRow(ui, fill(R.profile, { p: profileLabelOf(S, evaluation.profile.id) }), models.map((m) => scoreBarCell(ui, S, (evaluation.byKey.get(m.key) || {}).quality || null))));
+  rows.push(
+    compareRow(
+      ui,
+      R.bench,
+      models.map((m) =>
+        joinBullets([
+          m.bench.lm ? fill(R.benchLm, { names: Object.keys(m.bench.lm.hits).map((k) => m.bench.lm.hits[k].name).filter((v, i, a) => a.indexOf(v) === i).join(" / ") }) : "",
+          m.bench.aa ? fill(R.benchAa, { name: m.bench.aa.name }) : "",
+        ]) || R.sem
+      )
+    )
+  );
+  rows.push(
+    compareRow(
+      ui,
+      R.caps,
+      models.map((m) =>
+        joinBullets([
+          m.capabilities.tools ? R.capsTools : R.capsNoTools,
+          m.capabilities.vision ? R.capsVision : R.capsNoVision,
+          m.capabilities.reasoning ? R.capsReason : "",
+          m.variants.length ? fill(R.capsVars, { n: m.variants.length }) : "",
+        ]) || "—"
+      )
+    )
+  );
+  rows.push(compareRow(ui, R.warns, models.map((m) => m.warnings.join(" ") || R.noneWarn)));
+
+  return ui.col({ w: "full", h: "full", scrollY: true, pad: 14, gap: 10, fill: "bg-base" }, [
+    ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
+      ui.button({ text: S.detail.back, icon: "arrow-left", size: "small", variant: "ghost", onPress: () => actions.back() }),
+      ui.text(S.compare.title, { size: 15, weight: "semibold", color: "text-strong", grow: 1 }),
+      ui.button({ text: S.compare.clear, icon: "trash", size: "small", variant: "ghost", onPress: () => actions.clearCompare() }),
+    ]),
+    ui.text(
+      fill(S.compare.note, { sc: scenarioLabelOf(S, scenario), toks: fmt.fmtTokens(prefs.tokensIn) + " / " + fmt.fmtTokens(prefs.tokensOut), fx: fmt.fmtNumber(prefs.fx, 2) }),
+      { size: 11, color: "text-weak", wrap: true }
+    ),
+    ui.col({ w: "full", gap: 8, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, rows),
+  ]);
+}
+
+// ---------------------------------------------------------------------------
+// Ajuda
+// ---------------------------------------------------------------------------
+
+function helpSection(ui, env, id, title, children) {
+  const open = !!env.state.ui["help:" + id];
+  return ui.collapsible({ key: "help-" + id, title: title, open: open, size: "small", onToggle: () => env.actions.toggleUi("help:" + id) }, [
+    ui.col({ w: "full", gap: 4, pt: 4, pb: 6 }, children.filter(Boolean)),
+  ]);
+}
+
+function para(ui, key, text) {
+  return ui.text(text, { key: key, size: 12, color: "text-base", wrap: true });
+}
+
+function renderHelp(ui, env) {
+  const S = env.strings;
+  const H = S.help;
+  const data = env.getView();
+  const state = env.state;
+  const children = [];
+
+  children.push(
+    ui.row({ w: "full", align: "center", gap: 6 }, [
+      ui.button({ text: H.back, icon: "arrow-left", size: "small", variant: "ghost", onPress: () => env.actions.back() }),
+      ui.text(H.title, { size: 16, weight: "semibold", color: "text-strong", grow: 1 }),
+    ])
+  );
+
+  // 1) O que o painel mostra
+  const esc = H.sections.escopo;
+  children.push(
+    helpSection(ui, env, "escopo", esc.title, [
+      para(ui, "e1", fill(esc.lines[0], { n: data ? data.models.length : 0, or: data ? data.models.filter((m) => m.providerId === "openrouter").length : 0, oc: data ? data.models.filter((m) => m.providerId === "opencode").length : 0 })),
+      para(ui, "e2", esc.lines[1]),
+      para(ui, "e3", esc.lines[2]),
+    ])
+  );
+
+  // 2) Fontes e datas
+  const src = [];
+  if (data) {
+    const origin = data.catalog.source === "server" ? H.src.originServer : data.catalog.source === "models.list" ? H.src.originList : H.src.originSeed;
+    src.push(fill(H.src.catalog, { n: data.models.length, origin: origin, date: fmt.fmtDateTime(data.catalog.fetchedAt) }));
+    src.push(fill(H.src.or, { date: data.or.fetchedAt ? fmt.fmtDateTime(data.or.fetchedAt) : H.src.noData }));
+    src.push(fill(H.src.md, { date: data.md.fetchedAt ? fmt.fmtDateTime(data.md.fetchedAt) : H.src.noData }));
+    src.push(fill(H.src.aa, { v: data.aa.indexVersion || "?", date: data.aa.fetchedAt ? fmt.fmtDateTime(data.aa.fetchedAt) : H.src.noData, n: data.aa.count || 0 }));
+    src.push(
+      fill(H.src.lm, {
+        date: data.lm.date ? fmt.fmtIsoDate(data.lm.date) : H.src.noData,
+        origin: data.lm.source === "embutido" ? H.src.lmEmb : H.src.lmCollected,
+        cats: LM_CATEGORIES.map((c) => c.label + " " + (data.lm.categories[c.id] ? data.lm.categories[c.id].count : 0)).join(", "),
+      })
+    );
+    src.push(fill(H.src.cache, { date: fmt.fmtDateTime(data.savedAt), age: ageOf(data.savedAt, env.now(), S) }));
+  }
+  children.push(helpSection(ui, env, "fontes", H.sections.fontes.title, src.map((l, i) => para(ui, "f" + i, l))));
+
+  // 3) Automático x manual
+  const man = H.sections.manual;
+  children.push(
+    helpSection(ui, env, "manual", man.title, [
+      para(ui, "m1", man.lines[0]),
+      para(ui, "m2", man.lines[1]),
+      para(ui, "m3", man.lines[2]),
+    ])
+  );
+
+  // 4) Fórmula
+  const formula = H.sections.formula;
+  children.push(helpSection(ui, env, "formula", formula.title, formula.lines.map((l, i) => para(ui, "q" + i, l))));
+
+  // 5) Classificação
+  const cls = H.sections.classificacao;
+  children.push(
+    helpSection(ui, env, "classificacao", cls.title, [
+      para(ui, "c1", cls.lines[0]),
+      para(ui, "c2", cls.lines[1]),
+      para(ui, "c3", cls.lines[2]),
+    ])
+  );
+
+  // 6) Chaves
+  const hk = state.hasKey || {};
+  const keyLine = (name, ok) => fill(H.keyLine, { name: name, status: ok === true ? H.keyConfigured : ok === false ? H.keyMissing : H.keyChecking });
+  const keysSec = H.sections.chaves;
+  const keyChildren = [
+    para(ui, "k0", keysSec.intro[0]),
+    para(ui, "k1", keysSec.intro[1]),
+    para(ui, "k2", keyLine(H.keys.aa, hk.aa)),
+    para(ui, "k3", keyLine(H.keys.hf, hk.hf)),
+    para(ui, "k4", keyLine(H.keys.or, hk.or)),
+    para(ui, "k5", keysSec.outro[0]),
+  ];
+  children.push(helpSection(ui, env, "chaves", keysSec.title, keyChildren));
+
+  // 7) Relatório
+  const rep = [];
+  if (state.report && state.report.length) {
+    state.report.forEach((r, i) => {
+      const statusText = r.status === "ok" ? H.rep.ok : r.status === "falhou" ? H.rep.failed : r.status === "sem-chave" ? H.rep.nokey : r.status === "reserva" ? H.rep.fallback : H.rep.skip;
+      rep.push(
+        ui.row({ key: "rep-" + i, w: "full", gap: 6, align: "start" }, [
+          ui.text(statusText, { size: 10, weight: "semibold", w: 70, color: r.status === "ok" ? "status-success" : r.status === "falhou" ? "status-danger" : "text-weak" }),
+          ui.text(r.label + ": " + r.detail, { size: 11, color: "text-weak", grow: 1, wrap: true }),
+        ])
+      );
+    });
+  } else if (data && data.meta && Object.keys(data.meta).length) {
+    Object.keys(data.meta).forEach((k, i) => {
+      const m = data.meta[k];
+      rep.push(para(ui, "meta-" + i, fill(H.sections.relatorio.metaLine, { k: k, a: fmt.fmtDateTime(m.lastAttempt), s: fmt.fmtDateTime(m.lastSuccess), err: m.error ? " · " + m.error : "" })));
+    });
+  } else rep.push(para(ui, "rep-0", H.sections.relatorio.none));
+  children.push(helpSection(ui, env, "relatorio", H.sections.relatorio.title, rep));
+
+  // 8) Limitações
+  const lim = H.sections.limitacoes;
+  children.push(helpSection(ui, env, "limitacoes", lim.title, lim.lines.map((l, i) => para(ui, "l" + i, l))));
+
+  return ui.col({ w: "full", h: "full", scrollY: true, pad: 14, gap: 8, fill: "bg-base" }, children);
+}
+
+module.exports = {
+  renderPanel,
+  filterBase,
+  byTab,
+  scoreParts,
+  sourceSuffix,
+  scenarioCostText,
+  priceLine,
+  scoreTone,
+};

@@ -1,0 +1,739 @@
+"use strict";
+
+// Plugin "Modelos" para o OpenCode Desktop.
+// Entrada na barra lateral -> painel com os modelos realmente disponíveis no OpenCode do usuário,
+// cruzados com preço, contexto, capacidades e benchmarks de fontes públicas.
+
+const plugin = require("@opencode/plugin");
+const ui = require("@opencode/ui");
+const panelView = require("./ui.js");
+const { buildViewModel } = require("./core/catalog.js");
+const { needsAutoUpdate, runRefresh, trimCatalogModel, SECRET_NAMES } = require("./core/sources.js");
+const { SCENARIOS } = require("./core/pricing.js");
+const { PROFILES } = require("./core/rank.js");
+const { getStrings, detectLocale, fill } = require("./core/i18n.js");
+const fmtCore = require("./core/format.js");
+
+const manual = {
+  aliases: require("./manual/aliases.js"),
+  planConfig: require("./manual/planConfig.js"),
+  lmSnapshot: require("./manual/lmSnapshot.js"),
+  seed: require("./manual/seed.js"),
+};
+
+// Pasta local de segredos do projeto: plugin/secrets/secrets-import.json.
+// É o único jeito de ler um arquivo fora dos dados do plugin: o sandbox só permite require dentro da pasta do plugin.
+// O arquivo NÃO é apagado nem copiado para lugar nenhum pelo plugin; os valores vão para o cofre do sistema.
+let localSecrets = null;
+try {
+  const loaded = require("./secrets/secrets-import.json");
+  if (loaded && typeof loaded === "object" && !Array.isArray(loaded)) localSecrets = loaded;
+} catch (e) {
+  localSecrets = null;
+}
+
+const DEFAULT_PREFS = {
+  tab: "todos",
+  profile: "geral",
+  sort: "recomendado",
+  scenario: "codigo",
+  tokensIn: 400000,
+  tokensOut: 80000,
+  fx: 5.45,
+  lang: "auto",
+  fav: [],
+  cmp: [],
+  filters: { provider: "all", minContext: 0, tools: false, vision: false },
+};
+
+const TAB_IDS = ["todos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos"];
+const SORT_IDS = ["recomendado", "desempenho", "custo-beneficio", "custo", "contexto", "velocidade"];
+
+function clampNum(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function normalizePrefs(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const p = Object.assign({}, DEFAULT_PREFS, src);
+  p.filters = Object.assign({}, DEFAULT_PREFS.filters, src.filters && typeof src.filters === "object" ? src.filters : {});
+  p.fav = Array.isArray(src.fav) ? src.fav.filter((x) => typeof x === "string") : [];
+  p.cmp = Array.isArray(src.cmp) ? src.cmp.filter((x) => typeof x === "string").slice(0, 3) : [];
+  if (!PROFILES.some((x) => x.id === p.profile)) p.profile = "geral";
+  if (!SCENARIOS.some((x) => x.id === p.scenario)) p.scenario = "codigo";
+  if (!TAB_IDS.includes(p.tab)) p.tab = "todos";
+  if (!SORT_IDS.includes(p.sort)) p.sort = "recomendado";
+  if (!["auto", "pt", "en"].includes(p.lang)) p.lang = "auto";
+  if (!["all", "openrouter", "opencode"].includes(p.filters.provider)) p.filters.provider = "all";
+  p.filters.minContext = Math.max(0, Number(p.filters.minContext) || 0);
+  p.filters.tools = !!p.filters.tools;
+  p.filters.vision = !!p.filters.vision;
+  p.tokensIn = clampNum(p.tokensIn, 500, 1000000, 400000);
+  p.tokensOut = clampNum(p.tokensOut, 100, 200000, 80000);
+  p.fx = clampNum(p.fx, 4, 8, 5.45);
+  return p;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function plog(message) {
+  try {
+    if (typeof console !== "undefined" && console && typeof console.log === "function") console.log("[modelos] " + message);
+  } catch (e) {}
+}
+
+module.exports = plugin.defineWindow((ctx) => {
+  function svc(name) {
+    try {
+      return ctx.GetService(name);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  const Layout = svc("Layout");
+  const Server = svc("Server");
+  const Models = svc("Models");
+  const App = svc("App");
+  const System = svc("System");
+  const Secrets = svc("Secrets");
+  const Http = svc("Http");
+  const Dialog = svc("Dialog");
+  const Composer = svc("Composer");
+  const Toast = svc("Toast");
+  const Store = svc("Store");
+
+  function toastInfo(title, desc) {
+    try {
+      if (Toast && Toast.Info) Toast.Info(title, desc);
+    } catch (e) {}
+  }
+  function toastSuccess(title, desc) {
+    try {
+      if (Toast && Toast.Success) Toast.Success(title, desc);
+    } catch (e) {}
+  }
+  function toastError(title, desc) {
+    try {
+      if (Toast && Toast.Error) Toast.Error(title, desc);
+    } catch (e) {}
+  }
+
+  // ------------------------------------------------------------------ preferências
+  let prefsStore = null;
+  try {
+    if (Store) prefsStore = Store.Value("prefs", DEFAULT_PREFS);
+  } catch (e) {
+    prefsStore = null;
+  }
+  let prefs = normalizePrefs(null);
+  try {
+    if (prefsStore) prefs = normalizePrefs(prefsStore.Get());
+  } catch (e) {}
+  function savePrefs() {
+    try {
+      if (prefsStore) prefsStore.Set(JSON.parse(JSON.stringify(prefs)));
+    } catch (e) {}
+  }
+
+  // ------------------------------------------------------------------ idioma (PT/EN)
+  function appLocale() {
+    try {
+      return App && typeof App.Locale === "function" ? App.Locale() : "";
+    } catch (e) {
+      return "";
+    }
+  }
+  function resolveLang() {
+    return prefs.lang === "auto" ? detectLocale(appLocale()) : prefs.lang;
+  }
+  let strings = getStrings(resolveLang());
+  try {
+    fmtCore.setLocale(resolveLang());
+  } catch (e) {}
+  function applyLang(lang) {
+    prefs.lang = lang;
+    savePrefs();
+    strings = getStrings(resolveLang());
+    try {
+      fmtCore.setLocale(resolveLang());
+    } catch (e) {}
+    rebuild();
+    changed.Fire();
+  }
+
+  // ------------------------------------------------------------------ estado
+  const changed = ctx.CreateSignal();
+  const searchEditor = ctx.CreateEditor("");
+
+  const state = {
+    screen: "lista",
+    detailKey: null,
+    detailVariant: null,
+    loading: true,
+    refreshing: false,
+    progress: null,
+    report: null,
+    hasKey: { aa: null, hf: null, or: null },
+    ui: { filtersOpen: false, criteriaOpen: false },
+  };
+
+  let cache = null;
+  let viewData = buildViewModel({ cache: {}, manual: manual, now: Date.now() });
+  let updating = null;
+
+  function rebuild() {
+    viewData = buildViewModel({ cache: cache || {}, manual: manual, now: Date.now(), strings: strings });
+  }
+
+  function isLive() {
+    try {
+      return !!(Server && typeof Server.IsLive === "function" && Server.IsLive());
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------------ segredos (nunca vão para log, cache ou estado do painel)
+  async function importSecrets() {
+    const names = [SECRET_NAMES.aa, SECRET_NAMES.hf, SECRET_NAMES.openrouter];
+    // 1) plugin/secrets/secrets-import.json (pasta local do projeto; nunca é apagado)
+    // 2) plugin-data/modelos/secrets-import.json (arquivo legado; apagado depois de importar)
+    let legacy = null;
+    let legacyRaw = null;
+    try {
+      legacyRaw = await App.ReadDataFileAsync("secrets-import.json");
+      if (legacyRaw) {
+        const j = JSON.parse(legacyRaw);
+        if (j && typeof j === "object") legacy = j;
+      }
+    } catch (e) {
+      legacy = null;
+    }
+    const pick = (src, name) => {
+      if (!src) return "";
+      let v = src[name];
+      if (v == null) v = src[name.toLowerCase()];
+      return typeof v === "string" ? v.trim() : "";
+    };
+    const plan = [];
+    for (const name of names) {
+      const value = pick(localSecrets, name) || pick(legacy, name);
+      if (value) plan.push({ name: name, value: value });
+    }
+    const legacyHasValues = names.some((n) => pick(legacy, n));
+    let imported = 0;
+    let already = 0;
+    let failed = 0;
+    if (Secrets && typeof Secrets.SetAsync === "function") {
+      let available = false;
+      try {
+        available = !!Secrets.Available();
+      } catch (e) {
+        available = false;
+      }
+      if (available) {
+        for (const item of plan) {
+          try {
+            const current = await Secrets.GetAsync(item.name);
+            if (typeof current === "string" && current === item.value) {
+              already++;
+              continue;
+            }
+            const ok = await Secrets.SetAsync(item.name, item.value);
+            if (ok) {
+              imported++;
+              plog("chave " + item.name + ": gravada no cofre do sistema");
+            } else {
+              failed++;
+              plog("chave " + item.name + ": não foi possível gravar no cofre do sistema");
+            }
+          } catch (e) {
+            failed++;
+            plog("chave " + item.name + ": não foi possível gravar no cofre do sistema");
+          }
+        }
+      } else {
+        failed = plan.length;
+      }
+    } else {
+      failed = plan.length;
+    }
+    if (legacyRaw != null && failed === 0 && (!legacyHasValues || imported + already > 0)) {
+      try {
+        await App.DeleteDataFileAsync("secrets-import.json");
+        plog("arquivo legado de importação apagado.");
+      } catch (e) {}
+    }
+    if (plan.length) {
+      plog("chaves (arquivo local): " + imported + " gravada(s) no cofre, " + already + " já estavam iguais" + (failed ? ", " + failed + " falharam" : ""));
+    }
+  }
+
+  let fallbackSecrets = null;
+  async function readFallbackSecrets() {
+    try {
+      const raw = await App.ReadDataFileAsync("secrets-fallback.json");
+      if (raw) {
+        const j = JSON.parse(raw);
+        if (j && typeof j === "object") return j;
+      }
+    } catch (e) {}
+    return {};
+  }
+
+  async function getSecretValue(name) {
+    try {
+      if (Secrets && typeof Secrets.Available === "function" && Secrets.Available()) {
+        const v = await Secrets.GetAsync(name);
+        if (typeof v === "string" && v) return v;
+      }
+    } catch (e) {
+      /* cofre indisponível: usa o arquivo local do projeto */
+    }
+    const local = localSecrets && typeof localSecrets[name] === "string" ? localSecrets[name].trim() : "";
+    if (local) return local;
+    if (fallbackSecrets == null) fallbackSecrets = await readFallbackSecrets();
+    const v = fallbackSecrets[name];
+    return typeof v === "string" && v ? v : null;
+  }
+
+  async function refreshSecretStatus() {
+    try {
+      const aa = await getSecretValue(SECRET_NAMES.aa);
+      const hf = await getSecretValue(SECRET_NAMES.hf);
+      const or = await getSecretValue(SECRET_NAMES.openrouter);
+      state.hasKey = { aa: !!aa, hf: !!hf, or: !!or };
+    } catch (e) {
+      state.hasKey = { aa: false, hf: false, or: false };
+    }
+  }
+
+  // ------------------------------------------------------------------ catálogo conectado
+  async function catalogFromServer() {
+    if (!isLive()) return null;
+    try {
+      const r = await Server.RequestAsync("GET", "/api/model");
+      if (r && r.ok && r.json && Array.isArray(r.json.data) && r.json.data.length) {
+        return {
+          models: r.json.data.map(trimCatalogModel),
+          source: "server",
+          directory: (r.json.location && r.json.location.directory) || null,
+        };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function catalogFromListSafe() {
+    try {
+      return Models && typeof Models.List === "function" ? Models.List() || [] : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  async function waitBrieflyForServer() {
+    for (let i = 0; i < 5; i++) {
+      if (isLive()) return true;
+      await sleep(300);
+    }
+    return isLive();
+  }
+
+  // ------------------------------------------------------------------ atualização (cache + fontes)
+  function summarizeAndToast(report) {
+    if (!report) return;
+    const T = strings.toasts;
+    const failed = report.filter((r) => r.status === "falhou" || r.status === "sem-chave");
+    const okCount = report.filter((r) => r.status === "ok").length;
+    const list = failed.map((r) => r.label.split(" (")[0] + ": " + r.detail).join(" · ").slice(0, 220);
+    if (!failed.length) {
+      toastSuccess(T.updated.title, fill(T.updated.body, { n: okCount }));
+    } else if (okCount === 0) {
+      toastError(T.updateFailed.title, fill(T.updateFailed.body, { list: list }));
+    } else {
+      toastInfo(T.updateWarn.title, fill(T.updateWarn.body, { list: list }));
+    }
+  }
+
+  async function runUpdate(opts) {
+    const options = opts || {};
+    if (updating) {
+      if (!options.silent) toastInfo(strings.toasts.updateIn.title, strings.toasts.updateIn.body);
+      return updating;
+    }
+    updating = (async () => {
+      state.refreshing = true;
+      state.progress = { id: "start", label: "Preparando atualização", step: 0, total: 5, detail: "" };
+      changed.Fire();
+      let result = null;
+      try {
+        result = await runRefresh({
+          cache: cache,
+          force: !!options.force,
+          auto: !!options.auto,
+          only: options.only,
+          forceCatalog: !!options.forceCatalog,
+          strings: strings.refresh,
+          http: Http,
+          now: () => Date.now(),
+          getSecret: getSecretValue,
+          catalogFromServer: catalogFromServer,
+          catalogFromList: catalogFromListSafe,
+          seed: manual.seed,
+          onProgress: (p) => {
+            state.progress = p;
+            changed.Fire();
+          },
+        });
+      } catch (e) {
+        result = {
+          cache: cache,
+          report: [{ id: "geral", label: strings.refresh.labels.general, status: "falhou", detail: String((e && e.message) || e).slice(0, 160) }],
+        };
+      }
+      if (result && result.cache) {
+        cache = result.cache;
+        try {
+          await App.WriteDataFileAsync("cache.json", JSON.stringify(cache));
+        } catch (e) {
+          plog("aviso: não consegui gravar o cache local.");
+        }
+        rebuild();
+      }
+      state.refreshing = false;
+      state.progress = null;
+      if (result && result.report) state.report = result.report;
+      refreshSecretStatus();
+      changed.Fire();
+      if (!options.silent) summarizeAndToast(result ? result.report : null);
+      return result;
+    })();
+    try {
+      return await updating;
+    } finally {
+      updating = null;
+    }
+  }
+
+  // ------------------------------------------------------------------ ações da interface
+  function useModel(key, variant) {
+    const m = viewData && viewData.byKey.get(key);
+    if (!m) return;
+    const T = strings.toasts;
+    const D = strings.dialog;
+    let active = false;
+    try {
+      active = !!(Composer && typeof Composer.Active === "function" && Composer.Active());
+    } catch (e) {
+      active = false;
+    }
+    if (!active) {
+      toastError(T.needSession.title, T.needSession.body);
+      return;
+    }
+    const run = async () => {
+      let ok = false;
+      try {
+        ok = await Dialog.ConfirmAsync({
+          title: D.useTitle,
+          body: fill(D.useBody, { name: m.name, id: m.fullId, variant: variant ? fill(D.useVariant, { v: variant }) : "" }),
+          confirmLabel: D.useConfirm,
+          cancelLabel: D.useCancel,
+        });
+      } catch (e) {
+        ok = false;
+      }
+      if (!ok) return;
+      try {
+        Composer.SetModel(m.providerId, m.id, variant || undefined);
+        toastSuccess(T.modelSet.title, fill(T.modelSet.body, { name: m.name }));
+      } catch (e) {
+        toastError(T.modelSetFail.title, fill(T.modelSetFail.body, { err: String((e && e.message) || e).slice(0, 120) }));
+      }
+    };
+    run();
+  }
+
+  const actions = {
+    refresh: () => {
+      runUpdate({ force: true });
+    },
+    retry: () => {
+      runUpdate({ force: false, auto: false });
+    },
+    rebuild: () => changed.Fire(),
+    setLang: (lang) => {
+      if (lang === "pt" || lang === "en") applyLang(lang);
+    },
+    toggleUi: (key) => {
+      state.ui[key] = !state.ui[key];
+      changed.Fire();
+    },
+    setTab: (v) => {
+      prefs.tab = TAB_IDS.includes(v) ? v : "todos";
+      savePrefs();
+      changed.Fire();
+    },
+    setProfile: (id) => {
+      if (PROFILES.some((p) => p.id === id)) {
+        prefs.profile = id;
+        savePrefs();
+        changed.Fire();
+      }
+    },
+    setSort: (id) => {
+      if (SORT_IDS.includes(id)) {
+        prefs.sort = id;
+        savePrefs();
+        changed.Fire();
+      }
+    },
+    setScenario: (id) => {
+      const sc = SCENARIOS.find((s) => s.id === id);
+      if (!sc) return;
+      prefs.scenario = sc.id;
+      prefs.tokensIn = sc.input;
+      prefs.tokensOut = sc.output;
+      savePrefs();
+      changed.Fire();
+    },
+    setTokens: (which, value, committed) => {
+      const v = Number(value);
+      if (!Number.isFinite(v)) return;
+      if (which === "tokensIn") prefs.tokensIn = Math.max(500, Math.min(1000000, Math.round(v)));
+      else prefs.tokensOut = Math.max(100, Math.min(200000, Math.round(v)));
+      if (committed) savePrefs();
+      changed.Fire();
+    },
+    setFx: (value, committed) => {
+      const v = Math.round(Number(value) * 100) / 100;
+      if (Number.isFinite(v)) prefs.fx = Math.max(4, Math.min(8, v));
+      if (committed) savePrefs();
+      changed.Fire();
+    },
+    setFilter: (patch) => {
+      Object.assign(prefs.filters, patch || {});
+      savePrefs();
+      changed.Fire();
+    },
+    clearFilters: () => {
+      prefs.filters = { provider: "all", minContext: 0, tools: false, vision: false };
+      try {
+        searchEditor.SetText("");
+      } catch (e) {}
+      savePrefs();
+      changed.Fire();
+    },
+    toggleFav: (key) => {
+      const i = prefs.fav.indexOf(key);
+      if (i >= 0) prefs.fav.splice(i, 1);
+      else prefs.fav.push(key);
+      savePrefs();
+      changed.Fire();
+    },
+    toggleCompare: (key) => {
+      const i = prefs.cmp.indexOf(key);
+      if (i >= 0) {
+        prefs.cmp.splice(i, 1);
+        savePrefs();
+        changed.Fire();
+        return;
+      }
+      if (prefs.cmp.length >= 3) {
+        toastInfo(strings.toasts.maxCompare.title, strings.toasts.maxCompare.body);
+        return;
+      }
+      prefs.cmp.push(key);
+      savePrefs();
+      changed.Fire();
+    },
+    removeCompare: (key) => {
+      prefs.cmp = prefs.cmp.filter((k) => k !== key);
+      savePrefs();
+      changed.Fire();
+    },
+    clearCompare: () => {
+      prefs.cmp = [];
+      savePrefs();
+      changed.Fire();
+    },
+    openCompare: () => {
+      if (prefs.cmp.length < 2) {
+        toastInfo(strings.toasts.needCompare.title, strings.toasts.needCompare.body);
+        return;
+      }
+      state.screen = "comparar";
+      changed.Fire();
+    },
+    openDetail: (key) => {
+      state.detailKey = key;
+      state.detailVariant = null;
+      state.screen = "detalhe";
+      changed.Fire();
+    },
+    setDetailVariant: (v) => {
+      state.detailVariant = v || null;
+      changed.Fire();
+    },
+    openHelp: () => {
+      state.screen = "ajuda";
+      refreshSecretStatus().then(() => changed.Fire());
+      changed.Fire();
+    },
+    back: () => {
+      state.screen = "lista";
+      changed.Fire();
+    },
+    copyId: (text) => {
+      try {
+        System.CopyText(String(text));
+        toastSuccess(strings.toasts.copied.title, fill(strings.toasts.copied.body, { id: String(text) }));
+      } catch (e) {
+        toastError(strings.toasts.copyFail.title, fill(strings.toasts.copyFail.body, { id: String(text) }));
+      }
+    },
+    useModel: (key, variant) => useModel(key, variant),
+  };
+
+  const env = {
+    ui: ui,
+    state: state,
+    prefs: prefs,
+    changed: changed,
+    searchEditor: searchEditor,
+    getView: () => viewData,
+    actions: actions,
+    get strings() {
+      return strings;
+    },
+    lang: () => resolveLang(),
+    prefsVersion: () => {
+      try {
+        return prefsStore ? prefsStore.Version() : 0;
+      } catch (e) {
+        return 0;
+      }
+    },
+    now: () => Date.now(),
+  };
+
+  try {
+    searchEditor.Changed.Connect(() => {
+      changed.Fire();
+    });
+  } catch (e) {}
+
+  // ------------------------------------------------------------------ inicialização
+  function openPanel() {
+    try {
+      Layout.OpenPanel("modelos");
+    } catch (e) {
+      plog("não consegui abrir o painel: " + String((e && e.message) || e));
+    }
+  }
+
+  ctx.AddSlot({
+    id: "modelos-side",
+    at: "sidebar.section",
+    render: (v) =>
+      v.Memo("modelos-side-slot", String(changed.Version()), () =>
+        ui.frame(
+          {
+            direction: "row",
+            h: 34,
+            px: 10,
+            align: "center",
+            gap: 8,
+            fill: "surface-1",
+            radius: 6,
+            hover: "surface-hover",
+            onPress: () => openPanel(),
+          },
+          [
+            ui.icon("models", { size: 16 }),
+            ui.text(strings.reg.slot, { size: 13, weight: "medium", grow: 1 }),
+            cache && viewData && viewData.models.length ? ui.text(String(viewData.models.length), { size: 11, color: "text-weaker" }) : null,
+          ]
+        )
+      ),
+  });
+
+  const regStrings = strings;
+  ctx.AddPanel({
+    id: "modelos",
+    title: regStrings.reg.panelTitle,
+    description: regStrings.reg.panelDesc,
+    icon: "models",
+    order: 50,
+    width: 760,
+    wide: true,
+    launcher: true,
+    render: (v) => panelView.renderPanel(v, env),
+  });
+
+  ctx.AddCommand({
+    id: "abrir",
+    title: regStrings.reg.cmdTitle,
+    description: regStrings.reg.cmdDesc,
+    keywords: regStrings.reg.cmdKeywords,
+    group: "Modelos",
+    run: () => {
+      openPanel();
+    },
+  });
+
+  task.spawn(async () => {
+    try {
+      await importSecrets();
+    } catch (e) {}
+    try {
+      await refreshSecretStatus();
+    } catch (e) {}
+    try {
+      const raw = await App.ReadDataFileAsync("cache.json");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.schema === 1) cache = parsed;
+      }
+    } catch (e) {
+      cache = null;
+    }
+    rebuild();
+    state.loading = false;
+    changed.Fire();
+
+    let due = false;
+    try {
+      due = !cache || needsAutoUpdate(cache, Date.now());
+    } catch (e) {
+      due = true;
+    }
+    if (due) {
+      try {
+        await waitBrieflyForServer();
+      } catch (e) {}
+      runUpdate({ force: false, auto: true, silent: true });
+    } else if (isLive() && cache && cache.catalog && cache.catalog.source !== "server") {
+      // Há cache, mas o catálogo veio de reserva (captura embutida) ou da lista simples:
+      // com o servidor vivo, busca o catálogo real do OpenCode agora.
+      runUpdate({ force: false, auto: false, only: ["catalog"], forceCatalog: true, silent: true });
+    }
+  });
+
+  // Quando o servidor local do OpenCode conectar depois da abertura, busca o catálogo real.
+  try {
+    if (Server && Server.Connected && typeof Server.Connected.Connect === "function") {
+      Server.Connected.Connect(() => {
+        if (isLive() && (!cache || !cache.catalog || cache.catalog.source !== "server")) {
+          runUpdate({ force: false, auto: false, only: ["catalog"], forceCatalog: true, silent: true });
+        }
+      });
+    }
+  } catch (e) {}
+});

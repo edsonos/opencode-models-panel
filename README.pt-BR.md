@@ -1,0 +1,133 @@
+# Painel de Modelos para OpenCode
+
+[English](README.md) | **[Português (Brasil)](README.pt-BR.md)**
+
+Um painel para a barra lateral do **OpenCode Desktop** para consultar, comparar e escolher os modelos de IA **que você realmente pode usar** — os do seu próprio catálogo conectado do OpenCode — enriquecidos com preço público, janela de contexto, capacidades e benchmarks.
+
+![Painel Modelos em português](docs/screenshots/pt-list.png)
+
+[![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-blue.svg)](LICENSE)
+[![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
+![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
+![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-2ea043)
+![Testes](https://img.shields.io/badge/testes-39%20passando-brightgreen)
+
+## Por quê
+
+O seletor de modelos do OpenCode diz *quais* modelos você tem, mas não *qual usar*. Este painel responde, em um clique:
+
+- Quanto este modelo **custa** para o tipo de trabalho que você faz (conversa rápida, revisão de artigo, sessão longa de código)?
+- Quão **bom** ele é — e segundo **quem**, medido **quando**?
+- Existe algo **mais barato que é tão bom** (ou melhor)?
+
+E responde **só para modelos que você pode usar de verdade**: o universo do painel é o catálogo conectado do seu OpenCode. Todo o resto é enriquecimento de dados.
+
+## Recursos
+
+- **Entrada na barra lateral + painel** — clique em **Modelos** na lateral (também no menu `+` e na paleta de comandos). Sem comandos obrigatórios.
+- **Só o seu catálogo** — a lista vem do servidor do seu OpenCode (`/api/model`), igual ao seletor do app. Artificial Analysis, LMArena, OpenRouter e models.dev nunca adicionam modelos; só enriquecem os que você tem.
+- **Categorias claras** — abas **Todos / Gratuitos / Pagos por uso / Assinatura-plano / Conectados / Favoritos**, com selos `GRATUITO`, `PAGO POR USO`, `ASSINATURA/PLANO` e `ROTEADOR · PREÇO VARIÁVEL`.
+- **Custo em cenários reais** — quatro predefinições (conversa curta, revisão de artigo, revisão pesada de conto, sessão longa de código) com **tokens de entrada/saída ajustáveis**, faixas de preço por contexto aplicadas automaticamente, US$ **e** valor aproximado em reais com cotação manual.
+- **Benchmarks com fonte e data** — as notas 0–100 são percentis dentro de cada fonte, nunca inventadas. Modelos sem correspondência confiável mostram "Sem benchmark".
+- **8 perfis × 6 ordenações** — escrita criativa, revisão literária pesada, artigo/Substack, código e vibe coding, agente no projeto, pesquisa e documentos longos, tarefa rápida e barata… ordenando por Recomendado, Desempenho, Custo-benefício, Menor custo, Contexto ou Velocidade.
+- **Recomendado com motivo** — cada cartão explica em uma linha por que está ali, e a fórmula completa está a um clique (Critérios / Ajuda).
+- **Fronteira eficiente** — modelos que ninguém supera em qualidade e custo ganham selo e lista nos Critérios.
+- **Comparação de 2–3 modelos** lado a lado, com mini barras de nota.
+- **Tela de detalhes** — faixas de preço, preço de cache, contexto/saída com fontes, capacidades, variantes de raciocínio, linhas brutas de benchmark e o nome exato casado em cada fonte.
+- **Usar este modelo** — com diálogo de confirmação, troca o modelo do compositor da sessão ativa (e a variante de raciocínio).
+- **Interface bilíngue** — português e inglês, com seletor no cabeçalho; a formatação de números acompanha o idioma.
+- **Rápido e funciona offline** — cache local abre na hora; as fontes atualizam no máximo uma vez por dia (ou sob demanda em **Atualizar dados**); se uma fonte cai, o último cache bom é mantido e o painel avisa a idade dos dados.
+- **Zero dependências**, sem telemetria, sem scraping, sem contas.
+
+## Capturas de tela
+
+| Lista (português) | Lista (English) |
+| --- | --- |
+| ![Lista PT](docs/screenshots/pt-list.png) | ![Lista EN](docs/screenshots/en-list.png) |
+
+| Detalhes do modelo | Comparação | Ajuda e fontes |
+| --- | --- | --- |
+| ![Detalhes](docs/screenshots/en-detail.png) | ![Comparação](docs/screenshots/en-compare.png) | ![Ajuda](docs/screenshots/en-help.png) |
+
+## Como o ranking funciona (resumo)
+
+1. Cada número bruto vira um **percentil (0–100) dentro da própria fonte** — posição de Elo na LMArena, índice de inteligência na Artificial Analysis.
+2. Os percentis se combinam em cinco dimensões: **geral, escrita, código, agente e documentos** (pesos renormalizados sobre as fontes disponíveis para cada modelo).
+3. Os perfis ponderam as dimensões (ex.: *Escrita criativa* = 70% escrita + 30% geral).
+4. **Recomendado** = 80% qualidade do perfil + 20% economia (50% + 50% em *Tarefa rápida e barata*). A economia favorece gratuitos e pagos baratos, usando a mediana dos custos pagos no seu cenário.
+5. **Custo-benefício** = qualidade ÷ (1 + custo ÷ mediana) para pagos; gratuitos e assinatura não são penalizados.
+6. A **fronteira eficiente** destaca os modelos que ninguém domina em custo + qualidade.
+
+A fórmula completa — com todos os pesos e as regras de casamento de nomes — está em [`docs/formula.md`](docs/formula.md) e dentro do painel (telas **Critérios** e **Ajuda**).
+
+## Fontes de dados
+
+| Fonte | O que fornece | Precisa de chave? |
+| --- | --- | --- |
+| **Servidor do seu OpenCode** (`/api/model`) | A lista real de modelos conectados, preço em faixas, limites de contexto/saída, capacidades | Não (local) |
+| [Artificial Analysis](https://artificialanalysis.ai) | Índice de inteligência, velocidade (tokens/s), TTFT | Sim — chave gratuita, 100 requisições/dia (o painel usa 5/dia) |
+| [Leaderboard LMArena](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) (via servidor de datasets público do Hugging Face) | Preferência humana (Elo) em geral / escrita criativa / código / webdev, score de agente, documentos | Não (token do HF é opcional) |
+| [API pública do OpenRouter](https://openrouter.ai/models) | Preços públicos, contexto anunciado, suporte a ferramentas/visão, aliases `~latest` — usada para enriquecer e *avisar* sobre divergências | Não (chave opcional aumenta limites) |
+| [models.dev](https://models.dev) | Preenche lacunas de preço/contexto/capacidades dos mesmos IDs | Não |
+
+- **Cache**: tudo fica em cache local, na pasta de dados do próprio plugin. Cada fonte atualiza **no máximo uma vez por dia** na abertura; **Atualizar dados** força agora. Um snapshot embutido da LMArena (24/12/2026) serve de reserva até a primeira coleta.
+- **Falhas nunca apagam dados bons**: se uma fonte falha, o cache anterior é mantido, e os selos de status / a Ajuda dizem exatamente o que falhou e por quê.
+- **Créditos**: dados de inteligência e velocidade por [Artificial Analysis](https://artificialanalysis.ai); dados de preferência humana do leaderboard da [LMArena](https://lmarena.ai). Preços do OpenRouter/models.dev podem mudar sem aviso.
+
+## Instalação
+
+Requisito: [OpenCode Desktop](https://opencode.ai) (contrato de plugin GUI 1.22+).
+
+1. Clone ou baixe este repositório em qualquer pasta, ex. `C:\IA\opencode-models-panel`.
+2. Acrescente a pasta do plugin ao `opencode.jsonc` global (normalmente `~/.config/opencode/opencode.jsonc`):
+
+```jsonc
+{
+  "plugins": ["C:\\IA\\opencode-models-panel\\plugin"]
+}
+```
+
+3. Reinicie o OpenCode Desktop. Na primeira execução o app pede para habilitar o plugin e lista as permissões: `network` (as APIs públicas acima) e `secrets` (guardar suas chaves no cofre do sistema).
+4. Clique em **Modelos** na barra lateral.
+
+## Integrações e chaves de API (opcional, mas recomendado)
+
+O painel funciona de fábrica com dados públicos. Três **integrações opcionais** o deixam melhor:
+
+| Chave | Desbloqueia | Onde conseguir |
+| --- | --- | --- |
+| `ARTIFICIAL_ANALYSIS_API_KEY` | Índice de inteligência + velocidade/TTFT (única chave que adiciona *dados novos*) | [artificialanalysis.ai](https://artificialanalysis.ai) — tier gratuito, 100 requisições/dia |
+| `HUGGING_FACE_TOKEN` | Limites um pouco maiores ao coletar o leaderboard LMArena | [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) |
+| `OPENROUTER_API_KEY` | Limites maiores na API pública do OpenRouter | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
+
+**Como configurar:**
+
+1. Copie `plugin/secrets/secrets-import.example.json` para `plugin/secrets/secrets-import.json`.
+2. Cole suas chaves entre as aspas.
+3. Reabra o OpenCode. O plugin copia os valores para o **cofre seguro do sistema** (Windows Credential Manager / Keychain do macOS) pelo serviço de segredos do OpenCode; o arquivo local nunca é apagado, enviado a lugar nenhum nem commitado (está no `.gitignore`).
+
+A tela Ajuda só mostra **configurada / não configurada** — nunca o valor. Nenhuma chave vai para cache, logs ou relatórios. Detalhes completos em [`docs/fontes.md`](docs/fontes.md).
+
+## Privacidade
+
+- Sem telemetria, sem scraping, sem contas. Só requisições `GET` aos endpoints públicos listados acima.
+- Sua lista de modelos fica na sua máquina (cache local na pasta de dados do plugin).
+- As chaves ficam no cofre do sistema (ou, como reserva, no arquivo local ignorado pelo Git).
+- "Usar este modelo" só troca o modelo do compositor da sessão ativa, após confirmação explícita.
+
+## Desinstalar
+
+Desligue em **Configurações › Plugins**, ou remova a entrada da lista `plugins` do `opencode.jsonc`, ou apague a pasta. Os dados do plugin (cache) podem ser apagados de `plugin-data/modelos` — nada mais fica para trás.
+
+## Desenvolvimento
+
+```bash
+node tests/run-tests.js   # 39 testes de unidade (classificação, preços, ranking, cache, fontes)
+node tests/smoke.js       # revisão completa sobre o cache local real: todos os perfis × ordenações × cenários
+```
+
+Contribuições são bem-vindas — veja [CONTRIBUTING.md](CONTRIBUTING.md). Um novo idioma é um objeto de strings em `plugin/core/i18n.js`.
+
+## Licença
+
+[MIT](LICENSE) — com atribuição explícita a [Artificial Analysis](https://artificialanalysis.ai), [LMArena](https://lmarena.ai)/Hugging Face, [OpenRouter](https://openrouter.ai) e [models.dev](https://models.dev) pelos dados públicos que este painel exibe.

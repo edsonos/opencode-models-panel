@@ -1,0 +1,12 @@
+# Nunca envie este arquivo para o repositório: ele guarda as chaves de API reais.
+plugin/secrets/secrets-import.json
+
+# Dados locais do plugin (cache e reservas) ficam fora do repositório.
+plugin-data/
+cache.json
+
+# Geral
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
