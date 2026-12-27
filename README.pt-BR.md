@@ -6,6 +6,7 @@ Um painel para a barra lateral do **OpenCode Desktop** para consultar, comparar 
 
 ![Painel Modelos em português](docs/screenshots/pt-list.png)
 
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.5.0-8a5cf6)
 [![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-blue.svg)](LICENSE)
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
