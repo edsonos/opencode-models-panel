@@ -49,6 +49,7 @@ O arquivo legado `plugin-data/modelos/secrets-import.json` continua sendo aceito
 
 - `plugin/manual/aliases.js` — correspondências de nomes revisadas à mão (com nota e confiança). Gerado a partir de `aliases.json`.
 - `plugin/manual/planConfig.js` — provedores de assinatura/plano; só tem efeito se aparecerem no catálogo conectado.
+- `plugin/manual/freeConfig.js` — regras manuais de gratuidade por free tier (Google AI Studio e NVIDIA); faz o modelo aparecer como GRATUITO mesmo quando o catálogo lista o preço de referência da API paga.
 - `plugin/manual/lmSnapshot.js` — snapshot embutido da LMArena (reserva).
 - `plugin/manual/seed.js` — captura embutida do catálogo conectado (reserva quando o servidor local não responde).
 - Cotação US$→R$ e premissas de tokens: ajustadas no painel.

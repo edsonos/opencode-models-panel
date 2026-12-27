@@ -24,6 +24,7 @@ const uiMod = require(path.join(root, "ui.js"));
 const manual = {
   aliases: require(path.join(root, "manual", "aliases.js")),
   planConfig: require(path.join(root, "manual", "planConfig.js")),
+  freeConfig: require(path.join(root, "manual", "freeConfig.js")),
   lmSnapshot: require(path.join(root, "manual", "lmSnapshot.js")),
   seed: require(path.join(root, "manual", "seed.js")),
 };
@@ -85,7 +86,10 @@ for (const m of view.models) {
     if (!m.warnings.some((w) => /Preço não informado/.test(w))) problem("pago sem preço e sem aviso: " + m.key);
   }
   if (m.className === "free" && m.tiers.length && m.tiers.some((t) => Number(t.input) !== 0 || Number(t.output) !== 0)) {
-    problem("gratuito com preço não-zero: " + m.key);
+    // preço não-zero só é aceito quando a gratuidade vem da regra manual de free tier
+    // (Google AI Studio / NVIDIA), com a nota de limites correspondente
+    if (!m.freeByRule) problem("gratuito com preço não-zero: " + m.key);
+    else if (!m.warnings.some((w) => /free tier|NIM/.test(w))) problem("gratuito por regra sem a nota de limites: " + m.key);
   }
   if (m.className === "free" && m.router) problem("gratuito marcado como roteador: " + m.key);
   if (m.router && m.className !== "paid") problem("roteador fora de pagos: " + m.key);

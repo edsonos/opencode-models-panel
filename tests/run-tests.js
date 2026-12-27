@@ -23,6 +23,7 @@ const uiMod = require(path.join(root, "ui.js"));
 
 const aliases = require(path.join(root, "manual", "aliases.js"));
 const planConfig = require(path.join(root, "manual", "planConfig.js"));
+const freeConfig = require(path.join(root, "manual", "freeConfig.js"));
 const lmSnapshot = require(path.join(root, "manual", "lmSnapshot.js"));
 
 let passed = 0;
@@ -152,7 +153,7 @@ function makeCache(overrides) {
   return Object.assign(base, overrides || {});
 }
 
-const manual = { aliases: aliases, planConfig: planConfig, lmSnapshot: lmSnapshot };
+const manual = { aliases: aliases, planConfig: planConfig, freeConfig: freeConfig, lmSnapshot: lmSnapshot };
 
 // ---------------------------------------------------------------------------
 // 1. Classificação: gratuito, pago, assinatura, roteador
@@ -193,6 +194,105 @@ test("classificação: roteador com custo zero no catálogo NÃO vira gratuito",
 test("classificação: openrouter/free é gratuito (não é roteador)", () => {
   const c = classify.classifyModel({ providerId: "openrouter", tiers: [{ from: 0, input: 0, output: 0 }], router: false });
   eq(c.className, "free");
+});
+
+// ---------------------------------------------------------------------------
+// 1b. Regra manual de free tier (Google AI Studio e NVIDIA)
+// ---------------------------------------------------------------------------
+
+test("free tier: matcher reconhece NVIDIA inteiro e os ids gratuitos do Google", () => {
+  const isFree = classify.buildFreeMatcher(freeConfig);
+  assert(isFree("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"), "NVIDIA deveria ser free por regra");
+  assert(isFree("google", "gemini-3.8-flash"), "gemini-3.8-flash é free no AI Studio");
+  assert(isFree("google", "gemini-helium"), "gemini-helium é free no AI Studio");
+  assert(isFree("google", "gemini-robotics-er-2-preview"), "robotics-er-2 respondeu 200 no free tier (27/12)");
+  assert(isFree("google", "gemma-4-26b-a4b-it"), "gemma-4 é free no AI Studio");
+  assert(!isFree("google", "gemini-2.5-flash-lite"), "gemini-2.5-flash-lite está indisponível (404), não pode ser free");
+  assert(!isFree("google", "gemini-4-carbon"), "gemini-4-carbon exige faturamento");
+  assert(!isFree("google", "gemini-3.1-pro-preview"), "gemini-3.1-pro-preview exige faturamento");
+  assert(!isFree("google", "deep-research-max-preview-04-2026"), "deep research exige faturamento");
+  assert(!isFree("openrouter", "google/gemini-3.8-flash"), "provedor fora da regra continua normal");
+  assert(!isFree(null, null), "sem provedor não casa");
+});
+
+test("free tier: modelo do Google com preço pago no catálogo vira GRATUITO", () => {
+  const c = classify.classifyModel({ providerId: "google", tiers: pricing.normalizeTiers(TIERS_GPT), router: false, freeByRule: true });
+  eq(c.className, "free");
+  eq(c.badgeText, "GRATUITO");
+  eq(c.tab, "gratuitos");
+  assert(c.freeByRule, "freeByRule deveria ser true");
+});
+
+test("free tier: NVIDIA sem preço no catálogo também vira GRATUITO por regra", () => {
+  const c = classify.classifyModel({ providerId: "nvidia", tiers: [], router: false, freeByRule: true });
+  eq(c.className, "free");
+  eq(c.tab, "gratuitos");
+  assert(c.freeByRule, "freeByRule deveria ser true");
+});
+
+test("free tier: plano vence a regra de free tier", () => {
+  const c = classify.classifyModel({
+    providerId: "google",
+    tiers: [{ from: 0, input: 1, output: 2 }],
+    router: false,
+    freeByRule: true,
+    isPlanProvider: () => true,
+  });
+  eq(c.className, "plan");
+  assert(!c.freeByRule, "freeByRule não pode valer em modelo de plano");
+});
+
+test("free tier: buildViewModel classifica Google/NVIDIA e mostra a nota específica", () => {
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: Date.now(),
+      source: "server",
+      directory: null,
+      models: [
+        rawModel("google", "gemini-3.8-flash", "Gemini 3.8 Flash", [{ input: 1.5, output: 7.5 }], { context: 1048576, output: 65536 }),
+        rawModel("google", "gemini-4-carbon", "Gemini 4 Carbon", [{ input: 4, output: 20 }], { context: 1048576, output: 65536 }),
+        rawModel("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b", "Nemotron 3.5 Super VL 120B A12B", [{ input: 0, output: 0 }], { context: 1048576, output: 8192 }),
+      ],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: Date.now() });
+  const flash = view.byKey.get("google/gemini-3.8-flash");
+  eq(flash.className, "free");
+  assert(flash.freeByRule, "flash deveria ser free por regra");
+  assert(flash.warnings.some((w) => /AI Studio/.test(w)), "deveria ter a nota do free tier do AI Studio");
+  const carbon = view.byKey.get("google/gemini-4-carbon");
+  eq(carbon.className, "paid");
+  assert(!carbon.freeByRule, "carbon não é free por regra");
+  const nv = view.byKey.get("nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b");
+  eq(nv.className, "free");
+  assert(nv.warnings.some((w) => /NIM/.test(w)), "deveria ter a nota do trial NIM");
+  // custo no cenário dos gratuitos é US$ 0 mesmo com preço de referência no catálogo
+  const cost = pricing.costFor(flash, 40000, 8000);
+  eq(cost.kind, "free");
+  eq(cost.usd, 0);
+});
+
+test("free tier: id indisponível aparece com aviso e fora dos gratuitos", () => {
+  const set = classify.buildUnavailableSet(freeConfig);
+  assert(set.has("google/gemini-2.5-flash-lite"), "gemini-2.5-flash-lite deveria estar marcado como indisponível (HTTP 404)");
+  assert(!set.has("google/gemini-3.8-flash"), "modelo disponível não pode estar no conjunto");
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: Date.now(),
+      source: "server",
+      directory: null,
+      models: [
+        rawModel("google", "gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite", [{ input: 0.3, output: 2.5 }], { context: 1048576, output: 65536 }),
+        rawModel("google", "gemini-3.8-flash", "Gemini 3.8 Flash", [{ input: 1.5, output: 7.5 }], { context: 1048576, output: 65536 }),
+      ],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: Date.now() });
+  const dead = view.byKey.get("google/gemini-2.5-flash-lite");
+  eq(dead.className, "paid");
+  assert(dead.warnings.some((w) => /Indisponível/.test(w)), "deveria ter o aviso de indisponível");
+  const alive = view.byKey.get("google/gemini-3.8-flash");
+  assert(!alive.warnings.some((w) => /Indisponível/.test(w)), "modelo disponível não pode ter o aviso");
 });
 
 // ---------------------------------------------------------------------------

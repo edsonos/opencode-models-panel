@@ -51,7 +51,7 @@ Cenários padrão (tokens de entrada / saída, ajustáveis):
 
 - Preço em US$ por 1 milhão de tokens; a faixa de contexto é escolhida pelo **total de tokens de entrada** (ex.: acima de 272 mil tokens vale a 2ª faixa).
 - `custo = entrada/1.000.000 × preço_entrada + saída/1.000.000 × preço_saída`.
-- **Gratuito**: US$ 0 (sujeito a limites/quota do provedor). **Assinatura/plano**: “consome limite do plano”. **Roteador**: “preço variável” (o roteador escolhe o modelo em cada chamada). **Preço desconhecido**: “Preço: não informado” — nunca vira US$ 0.
+- **Gratuito**: US$ 0 (sujeito a limites/quota do provedor) — inclusive quando a gratuidade vem da **regra manual de free tier** (`plugin/manual/freeConfig.js`: NVIDIA = todos os modelos; Google = lista explícita do AI Studio), caso em que o modelo traz a nota própria de limites e o preço listado fica como referência da API paga. **Assinatura/plano**: “consome limite do plano”. **Roteador**: “preço variável” (o roteador escolhe o modelo em cada chamada). **Preço desconhecido**: “Preço: não informado” — nunca vira US$ 0.
 - Conversão para reais: `R$ = US$ × cotação manual` (padrão R$ 5,45; ajustável no painel; não é fonte automática).
 
 ### 4.1 Precedência de preço

@@ -17,6 +17,7 @@ const fmtCore = require("./core/format.js");
 const manual = {
   aliases: require("./manual/aliases.js"),
   planConfig: require("./manual/planConfig.js"),
+  freeConfig: require("./manual/freeConfig.js"),
   lmSnapshot: require("./manual/lmSnapshot.js"),
   seed: require("./manual/seed.js"),
 };
@@ -104,6 +105,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const Http = svc("Http");
   const Dialog = svc("Dialog");
   const Composer = svc("Composer");
+  const Sessions = svc("Sessions");
   const Toast = svc("Toast");
   const Store = svc("Store");
 
@@ -630,7 +632,37 @@ module.exports = plugin.defineWindow((ctx) => {
   } catch (e) {}
 
   // ------------------------------------------------------------------ inicialização
+  // Painéis do OpenCode Desktop são abas da região lateral de uma sessão
+  // (PanelProps.sessionId = sessão roteada). Na tela de nova conversa / Home não
+  // há sessão roteada e Layout.OpenPanel não faz nada — o clique parecia morto.
+  // Sem sessão, o mesmo conteúdo é aberto num diálogo modal, que não depende de sessão.
+  function hasRoutedSession() {
+    if (!Sessions || typeof Sessions.Routed !== "function") return true; // não dá para saber: tenta o painel
+    try {
+      return !!Sessions.Routed();
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function openPanelDialog() {
+    try {
+      if (Dialog && typeof Dialog.Open === "function") {
+        Dialog.Open("modelos-dialog");
+        return true;
+      }
+    } catch (e) {
+      plog("não consegui abrir o diálogo do painel: " + String((e && e.message) || e));
+    }
+    return false;
+  }
+
   function openPanel() {
+    if (!hasRoutedSession()) {
+      if (openPanelDialog()) return;
+      plog("sem sessão ativa e sem diálogo disponível para abrir o painel.");
+      return;
+    }
     try {
       Layout.OpenPanel("modelos");
     } catch (e) {
@@ -674,6 +706,15 @@ module.exports = plugin.defineWindow((ctx) => {
     width: 760,
     wide: true,
     launcher: true,
+    render: (v) => panelView.renderPanel(v, env),
+  });
+
+  // Mesmo conteúdo do painel em diálogo modal: é o que abre na tela de nova
+  // conversa (Home), onde não existe sessão roteada para a região lateral.
+  ctx.AddDialog({
+    id: "modelos-dialog",
+    title: regStrings.reg.panelTitle,
+    size: "x-large",
     render: (v) => panelView.renderPanel(v, env),
   });
 

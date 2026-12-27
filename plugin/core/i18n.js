@@ -9,6 +9,9 @@ const PT = {
   classify: { free: "GRATUITO", paid: "PAGO POR USO", plan: "ASSINATURA/PLANO", router: "ROTEADOR · PREÇO VARIÁVEL" },
   w: {
     freeNote: "Gratuito: sujeito a limites e quotas do provedor.",
+    freeTierGoogle: "Gratuito no free tier do Google AI Studio: US$ 0 com a sua chave, sujeito aos limites por projeto (ex.: ~15 req/min e 1.500 req/dia nos modelos Flash) e sem faturamento anexado. O preço listado é a referência da API paga.",
+    freeTierNvidia: "Gratuito: trial do NVIDIA NIM — rate limit de ~40 req/min por modelo, sem cota de tokens e sem prazo; uso para prototipagem/testes, não produção.",
+    unavailable: "Indisponível: a API do provedor recusa este id (verificado em 27/12/2026). O preço listado é apenas referência — o modelo não pode ser usado.",
     routerNote: "Roteador: o preço varia conforme o modelo escolhido pelo roteador.",
     planNote: "Consome o limite do plano/assinatura.",
     noPrice: "Preço não informado pelo catálogo.",
@@ -365,7 +368,7 @@ const PT = {
         "8) Os pesos são uma escolha transparente do plugin, não um consenso científico. Ajuste o perfil, o cenário e os tokens para ver como o ranking muda.",
       ] },
       classificacao: { title: "Classificação e selos", lines: [
-        "ASSINATURA/PLANO: provedor reconhecido como plano/assinatura (só se aparecer no catálogo conectado; hoje não há nenhum). GRATUITO: todas as faixas de preço do catálogo são US$ 0 (inclui openrouter/free). PAGO POR USO: qualquer preço acima de zero.",
+        "ASSINATURA/PLANO: provedor reconhecido como plano/assinatura (só se aparecer no catálogo conectado; hoje não há nenhum). GRATUITO: todas as faixas de preço do catálogo são US$ 0 (inclui openrouter/free) OU o modelo está na regra manual de free tier (Google AI Studio e NVIDIA — a nota do modelo explica os limites). PAGO POR USO: qualquer preço acima de zero.",
         "Roteadores (openrouter/auto, fusion, pareto-code) aparecem como PAGO POR USO com o selo ROTEADOR · PREÇO VARIÁVEL: o custo depende do modelo que o roteador escolher em cada chamada. Eles ficam no fim da ordenação por menor custo.",
         "Modelos gratuitos mostram “US$ 0 · sujeito a limites do provedor”. Modelos de plano mostram “consome limite do plano”.",
       ] },
@@ -472,6 +475,9 @@ const EN = {
   classify: { free: "FREE", paid: "PAY PER USE", plan: "SUBSCRIPTION/PLAN", router: "ROUTER · VARIABLE PRICE" },
   w: {
     freeNote: "Free: subject to provider limits and quotas.",
+    freeTierGoogle: "Free on the Google AI Studio free tier: US$ 0 with your key, subject to per-project limits (e.g. ~15 requests/min and 1,500/day on Flash models) and no billing attached. The listed price is the paid API reference.",
+    freeTierNvidia: "Free: NVIDIA NIM trial — about 40 requests/min per model, no token quota and no expiry; prototyping/testing use, not production.",
+    unavailable: "Unavailable: the provider's API rejects this id (checked on 2026-12-27). The listed price is only a reference — the model cannot be used.",
     routerNote: "Router: the price varies with the model the router picks.",
     planNote: "Uses the plan/subscription allowance.",
     noPrice: "Price not informed by the catalog.",
@@ -828,7 +834,7 @@ const EN = {
         "8) The weights are a transparent choice of this plugin, not a scientific consensus. Adjust the profile, scenario and tokens to see how the ranking changes.",
       ] },
       classificacao: { title: "Classification and badges", lines: [
-        "SUBSCRIPTION/PLAN: a provider recognized as a plan/subscription (only if it shows up in the connected catalog; none today). FREE: every price tier in the catalog is US$ 0 (includes openrouter/free). PAY PER USE: any price above zero.",
+        "SUBSCRIPTION/PLAN: a provider recognized as a plan/subscription (only if it shows up in the connected catalog; none today). FREE: every price tier in the catalog is US$ 0 (includes openrouter/free) OR the model matches the manual free-tier rule (Google AI Studio and NVIDIA — the model's note explains the limits). PAY PER USE: any price above zero.",
         "Routers (openrouter/auto, fusion, pareto-code) show as PAY PER USE with the ROUTER · VARIABLE PRICE badge: the cost depends on the model the router picks on each call. They go last in the lowest-cost sort.",
         "Free models show “US$ 0 · subject to provider limits”. Plan models show “uses plan allowance”.",
       ] },

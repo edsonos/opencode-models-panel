@@ -9,7 +9,7 @@ const { buildCandidates } = require("./normalize.js");
 const { buildAaIndex, matchAa, buildAaDistributions, rowToObject } = require("./aa.js");
 const { LM_CATEGORIES, buildLmStore, matchLm, lmLatestDate } = require("./lmarena.js");
 const { normalizeTiers, tiersFromOpenRouter } = require("./pricing.js");
-const { buildPlanMatcher, classifyModel } = require("./classify.js");
+const { buildPlanMatcher, buildFreeMatcher, buildUnavailableSet, classifyModel } = require("./classify.js");
 const { computeDims } = require("./rank.js");
 const evidence = require("./evidence.js");
 const { PT, fill } = require("./i18n.js");
@@ -20,17 +20,30 @@ const ROUTER_IDS = new Set(["openrouter/auto", "openrouter/fusion", "openrouter/
 const PROVIDER_LABELS = {
   openrouter: "OpenRouter",
   opencode: "OpenCode",
+  google: "Google AI Studio",
+  nvidia: "NVIDIA NIM",
 };
 
 function providerLabel(providerId) {
   return PROVIDER_LABELS[providerId] || providerId;
 }
 
+/**
+ * Aviso específico de um modelo gratuito por regra de free tier (em vez do genérico).
+ * Google AI Studio e NVIDIA têm condições próprias (limites por projeto / rate limit de trial).
+ */
+function freeTierNote(providerId, S) {
+  const w = (S && S.w) || PT.w;
+  if (providerId === "google") return w.freeTierGoogle || w.freeNote;
+  if (providerId === "nvidia") return w.freeTierNvidia || w.freeNote;
+  return w.freeNote;
+}
+
 function anyQuality(dims) {
   return !!(dims && (dims.general != null || dims.writing != null || dims.coding != null || dims.agentic != null || dims.documents != null));
 }
 
-/** Constrói a visão completa. `manual` = { aliases, planConfig, lmSnapshot }. */
+/** Constrói a visão completa. `manual` = { aliases, planConfig, freeConfig, lmSnapshot }. */
 function buildViewModel(opts) {
   const cache = opts.cache || {};
   const manual = opts.manual || {};
@@ -56,6 +69,8 @@ function buildViewModel(opts) {
   }
   const lmStore = buildLmStore(lmData);
   const isPlan = buildPlanMatcher(manual.planConfig);
+  const isFreeByRule = buildFreeMatcher(manual.freeConfig);
+  const unavailableIds = buildUnavailableSet(manual.freeConfig);
   const aliasEntries = (manual.aliases && manual.aliases.entries) || {};
 
   const models = [];
@@ -101,7 +116,8 @@ function buildViewModel(opts) {
     const router = (orPrompt != null && orPrompt < 0) || ROUTER_IDS.has(id);
 
     // ---- classificação ----
-    const cls = classifyModel({ providerId: providerId, tiers: tiers, router: router, isPlanProvider: isPlan }, S.classify);
+    const freeRule = isFreeByRule(providerId, id);
+    const cls = classifyModel({ providerId: providerId, tiers: tiers, router: router, isPlanProvider: isPlan, freeByRule: freeRule }, S.classify);
 
     // ---- limites ----
     const catCtx = raw.limit && raw.limit.context != null ? numOrNull(raw.limit.context) : null;
@@ -204,7 +220,8 @@ function buildViewModel(opts) {
 
     // ---- avisos ----
     const warnings = [];
-    if (cls.className === "free") warnings.push(S.w.freeNote);
+    if (cls.className === "free") warnings.push(cls.freeByRule ? freeTierNote(providerId, S) : S.w.freeNote);
+    if (unavailableIds.has(String(providerId).toLowerCase() + "/" + String(id).toLowerCase())) warnings.push(S.w.unavailable);
     if (cls.className === "paid" && router) warnings.push(S.w.routerNote);
     if (cls.className === "plan") warnings.push(S.w.planNote);
     if (!tiers.length && cls.className === "paid" && !router) warnings.push(S.w.noPrice);
@@ -234,6 +251,7 @@ function buildViewModel(opts) {
       className: cls.className,
       tab: cls.tab,
       router: cls.router,
+      freeByRule: cls.freeByRule,
       badgeText: cls.badgeText,
       badges: cls.badges,
       connected: raw.enabled !== false,
@@ -372,6 +390,7 @@ module.exports = {
   ROUTER_IDS,
   PROVIDER_LABELS,
   providerLabel,
+  freeTierNote,
   buildViewModel,
   priceDivergenceWarnings,
   pickLmEvidence,
