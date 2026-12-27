@@ -13,7 +13,7 @@ A sidebar panel for **OpenCode Desktop** that lets you browse, compare and pick 
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
-![Tests](https://img.shields.io/badge/tests-66%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-67%20passing-brightgreen)
 ![Contract](https://img.shields.io/badge/GUI%20contract-1.22%2B-8a5cf6)
 
 ## Why
@@ -133,7 +133,7 @@ Turn the plugin off in **Settings › Plugins**, or remove the entry from the `p
 ## Development
 
 ```bash
-node tests/run-tests.js   # 66 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, UI render, i18n defaults)
+node tests/run-tests.js   # 67 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, UI render, i18n defaults)
 node tests/smoke.js       # full review over your real local cache: all profiles × sorts × scenarios
 ```
 

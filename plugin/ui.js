@@ -363,6 +363,7 @@ function renderList(ui, env) {
       ui.row({ align: "center", gap: 4 }, [
         ui.text(S.filters.provider, { size: 11, color: "text-weak" }),
         ui.select({
+          key: "sel-provider",
           value: (prefs.filters && prefs.filters.provider) || "all",
           options: providerOptions(S, data),
           onChange: (ev) => actions.setFilter({ provider: ev.value }),
@@ -407,6 +408,7 @@ function renderList(ui, env) {
       ui.row({ align: "center", gap: 4 }, [
         ui.text(S.list.profileLabel, { size: 11, color: "text-weak" }),
         ui.select({
+          key: "sel-profile",
           value: prefs.profile,
           options: rank.PROFILES.map((p) => ({ value: p.id, label: profileLabelOf(S, p.id) })),
           onChange: (ev) => actions.setProfile(ev.value),
@@ -415,6 +417,7 @@ function renderList(ui, env) {
       ui.row({ align: "center", gap: 4 }, [
         ui.text(S.list.sortLabel, { size: 11, color: "text-weak" }),
         ui.select({
+          key: "sel-sort",
           value: prefs.sort,
           options: rank.SORTS.map((so) => ({ value: so.id, label: (S.sorts[so.id] && S.sorts[so.id].label) || so.id })),
           onChange: (ev) => actions.setSort(ev.value),
@@ -427,6 +430,7 @@ function renderList(ui, env) {
     ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
       ui.text(S.list.scenario, { size: 11, color: "text-weak" }),
       ui.select({
+        key: "sel-scenario",
         value: prefs.scenario,
         options: pricing.SCENARIOS.map((s) => ({
           value: s.id,
@@ -577,6 +581,7 @@ function filtersPanel(ui, env, data) {
       ui.col({ gap: 2, minW: 150, grow: 1 }, [
         ui.text(S.filters.minContext, { size: 11, color: "text-weak" }),
         ui.select({
+          key: "sel-ctx",
           value: String(f.minContext || 0),
           options: ctxOptions,
           onChange: (ev) => actions.setFilter({ minContext: Number(ev.value) || 0 }),

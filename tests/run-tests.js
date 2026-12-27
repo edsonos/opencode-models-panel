@@ -1286,6 +1286,30 @@ test("interface: aplicar filtro recria a lista (rolagem volta ao topo) e interag
   eq(listKey({ state: { ui: { filtersOpen: false, criteriaOpen: false } } }), base, "abrir/fechar painéis não deve resetar a rolagem");
 });
 
+test("interface: todo ui.select tem key própria (a key é a âncora do menu dropdown)", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", {}));
+
+  const selects = [];
+  (function walk(n) {
+    if (n == null || typeof n !== "object") return;
+    if (Array.isArray(n)) {
+      n.forEach(walk);
+      return;
+    }
+    if (n.type === "select") selects.push(n);
+    walk(n.children);
+  })(tree);
+
+  // Provedor (busca), Perfil, Ordenar, Cenário e Contexto mínimo (painel de filtros).
+  assert(selects.length >= 4, "a lista deveria renderizar os selects do cabeçalho (encontrados: " + selects.length + ")");
+  const keys = selects.map((s) => s.props && s.props.key);
+  for (const k of keys) {
+    assert(typeof k === "string" && k, "ui.select sem key: o menu abriria ancorado no select errado (âncora = key)");
+  }
+  eq(new Set(keys).size, keys.length, "as keys dos selects devem ser únicas no painel inteiro");
+});
+
 // ---------------------------------------------------------------------------
 // 7. Coleta, cache, prazo de 24 h e falhas
 // ---------------------------------------------------------------------------

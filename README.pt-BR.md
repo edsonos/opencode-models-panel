@@ -13,7 +13,7 @@ Um painel para a barra lateral do **OpenCode Desktop** para consultar, comparar 
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-2ea043)
-![Testes](https://img.shields.io/badge/testes-66%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-67%20passando-brightgreen)
 
 ## Por quê
 
@@ -132,7 +132,7 @@ Desligue em **Configurações › Plugins**, ou remova a entrada da lista `plugi
 ## Desenvolvimento
 
 ```bash
-node tests/run-tests.js   # 66 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, render da interface)
+node tests/run-tests.js   # 67 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, render da interface)
 node tests/smoke.js       # revisão completa sobre o cache local real: todos os perfis × ordenações × cenários
 ```
 
