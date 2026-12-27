@@ -198,7 +198,7 @@ function filterBase(models, prefs, searchText) {
   const terms = q ? q.split(" ") : [];
   const f = prefs.filters || {};
   return models.filter((m) => {
-    if (f.provider && f.provider !== "all" && m.providerId !== f.provider) return false;
+    if (f.provider && f.provider !== "all" && String(m.providerId || "").toLowerCase() !== String(f.provider).toLowerCase()) return false;
     if (f.minContext && !(m.limit.context != null && m.limit.context >= f.minContext)) return false;
     if (f.tools && !m.capabilities.tools) return false;
     if (f.vision && !m.capabilities.vision) return false;
@@ -262,16 +262,46 @@ function renderList(ui, env) {
   });
   const profile = evaluation.profile;
   const base = filterBase(data.models, prefs, env.searchEditor.Text());
-  const counts = {
-    todos: base.length,
-    gratuitos: base.filter((m) => m.className === "free").length,
-    pagos: base.filter((m) => m.className === "paid").length,
-    assinatura: base.filter((m) => m.className === "plan").length,
-    conectados: base.filter((m) => m.connected).length,
-    favoritos: base.filter((m) => prefs.fav.includes(m.key)).length,
-  };
-  const shown = rank.sortModels(byTab(base, prefs.tab, prefs.fav), prefs.sort, evaluation);
-  const frontier = rank.efficientFrontier(shown, evaluation);
+
+  // ---- famílias: UM cartão por modelo, reunindo as ofertas do mesmo modelo em todos os
+  // provedores e variantes de preço (ex.: GLM 5.3 grátis e pago no OpenRouter, grátis no
+  // OpenCode). O índice é montado com o catálogo inteiro: os pills do cartão listam todas
+  // as ofertas da família, mesmo as fora do filtro/aba atual.
+  const famKeyOf = (m) => m.familyKey || m.key;
+  const familyIndex = new Map();
+  for (const m of data.models) {
+    const fk = famKeyOf(m);
+    let fam = familyIndex.get(fk);
+    if (!fam) {
+      fam = { key: fk, primary: m, offers: [] };
+      familyIndex.set(fk, fam);
+    }
+    fam.offers.push(m);
+  }
+
+  // Famílias visíveis: ordena as ofertas da aba/filtro e agrupa preservando a ordem.
+  // A primeira oferta ordenada vira a primária da família nesta renderização.
+  const sortedTab = rank.sortModels(byTab(base, prefs.tab, prefs.fav), prefs.sort, evaluation);
+  const shown = [];
+  const shownFams = new Map();
+  for (const m of sortedTab) {
+    const fk = famKeyOf(m);
+    let fam = shownFams.get(fk);
+    if (!fam) {
+      fam = { key: fk, primary: m, offers: [] };
+      shownFams.set(fk, fam);
+      shown.push(fam);
+    }
+    fam.offers.push(m);
+  }
+
+  // Contagens das abas também por família (uma família com oferta grátis e paga conta uma vez em cada aba).
+  const counts = {};
+  for (const id of TAB_IDS) counts[id] = new Set(byTab(base, id, prefs.fav).map(famKeyOf)).size;
+
+  // Fronteira sobre as ofertas filtradas (não só as visíveis na aba): o selo não pisca
+  // quando o usuário troca a oferta ativa do cartão.
+  const frontier = rank.efficientFrontier(base, evaluation);
   const ctx = {
     scenario: scenario,
     profile: profile,
@@ -280,6 +310,7 @@ function renderList(ui, env) {
     tokensOut: prefs.tokensOut,
     fx: prefs.fx,
     sortLabel: (S.sorts[prefs.sort] && S.sorts[prefs.sort].label) || prefs.sort,
+    families: familyIndex,
   };
 
   // ---------------- Cabeçalho fixo ----------------
@@ -316,10 +347,10 @@ function renderList(ui, env) {
 
   header.push(statusBlock(ui, env, data));
 
-  // Busca + filtros
+  // Busca + provedor + filtros
   header.push(
-    ui.row({ w: "full", align: "center", gap: 6 }, [
-      ui.box({ grow: 1 }, [
+    ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
+      ui.box({ grow: 1, minW: 200 }, [
         ui.field({
           editor: env.searchEditor,
           placeholder: S.list.searchPlaceholder,
@@ -327,6 +358,14 @@ function renderList(ui, env) {
           icon: "magnifying-glass",
           clearable: true,
           onSubmit: () => actions.rebuild(),
+        }),
+      ]),
+      ui.row({ align: "center", gap: 4 }, [
+        ui.text(S.filters.provider, { size: 11, color: "text-weak" }),
+        ui.select({
+          value: (prefs.filters && prefs.filters.provider) || "all",
+          options: providerOptions(S, data),
+          onChange: (ev) => actions.setFilter({ provider: ev.value }),
         }),
       ]),
       ui.button({
@@ -362,19 +401,25 @@ function renderList(ui, env) {
     })
   );
 
-  // Perfil
+  // Perfil + ordenação (dois dropdowns numa linha só, para não ocupar o cabeçalho)
   header.push(
-    ui.row({ w: "full", align: "center", gap: 5, wrap: true }, [
-      ui.text(S.list.profileLabel, { size: 11, color: "text-weak" }),
-      ...rank.PROFILES.map((p) => ui.pill({ key: "prof-" + p.id, text: profileLabelOf(S, p.id), pressed: prefs.profile === p.id, onPress: () => actions.setProfile(p.id) })),
-    ])
-  );
-
-  // Ordenação
-  header.push(
-    ui.row({ w: "full", align: "center", gap: 5, wrap: true }, [
-      ui.text(S.list.sortLabel, { size: 11, color: "text-weak" }),
-      ...rank.SORTS.map((so) => ui.pill({ key: "sort-" + so.id, text: (S.sorts[so.id] && S.sorts[so.id].label) || so.id, pressed: prefs.sort === so.id, onPress: () => actions.setSort(so.id) })),
+    ui.row({ w: "full", align: "center", gap: 8, wrap: true }, [
+      ui.row({ align: "center", gap: 4 }, [
+        ui.text(S.list.profileLabel, { size: 11, color: "text-weak" }),
+        ui.select({
+          value: prefs.profile,
+          options: rank.PROFILES.map((p) => ({ value: p.id, label: profileLabelOf(S, p.id) })),
+          onChange: (ev) => actions.setProfile(ev.value),
+        }),
+      ]),
+      ui.row({ align: "center", gap: 4 }, [
+        ui.text(S.list.sortLabel, { size: 11, color: "text-weak" }),
+        ui.select({
+          value: prefs.sort,
+          options: rank.SORTS.map((so) => ({ value: so.id, label: (S.sorts[so.id] && S.sorts[so.id].label) || so.id })),
+          onChange: (ev) => actions.setSort(ev.value),
+        }),
+      ]),
     ])
   );
 
@@ -389,7 +434,7 @@ function renderList(ui, env) {
         })),
         onChange: (ev) => actions.setScenario(ev.value),
       }),
-      ui.text(fill(S.list.showing, { shown: shown.length, total: data.models.length, profile: profileLabelOf(S, profile.id), sort: ctx.sortLabel }), {
+      ui.text(fill(S.list.showing, { shown: shown.length, total: familyIndex.size, profile: profileLabelOf(S, profile.id), sort: ctx.sortLabel }), {
         size: 11,
         color: "text-weaker",
       }),
@@ -403,10 +448,31 @@ function renderList(ui, env) {
     return ui.col({ w: "full", h: "full", gap: 0 }, [headerBox, emptyTab(ui, env, prefs)]);
   }
 
+  // Identidade dos FILTROS dentro da chave do nó: mudar aba, ordenação, perfil, cenário,
+  // tokens, filtros ou busca troca a chave e o host RECREIA a lista — a rolagem volta
+  // ao topo sozinha, sem precisar de API de scroll. Favoritos, comparação, oferta ativa,
+  // cotação e painéis ficam FORA da chave: interagir com um cartão não pode jogar a
+  // lista para cima (a prova empírica: o version abaixo muda a cada ação e a rolagem
+  // sobrevive — mesmo nó, mesma chave; chave nova, nó novo, topo).
+  const f = prefs.filters || {};
+  const resetTag = [
+    String(prefs.tab),
+    String(prefs.sort),
+    String(prefs.profile),
+    String(prefs.scenario),
+    String(prefs.tokensIn),
+    String(prefs.tokensOut),
+    String(f.provider),
+    String(f.minContext),
+    f.tools ? "1" : "0",
+    f.vision ? "1" : "0",
+    normText(env.searchEditor.Text()),
+  ].join("|");
+
   const list = ui.virtualList({
-    key: "modelos-list",
+    key: "modelos-list|" + resetTag,
     count: shown.length,
-    estimatedRowHeight: 178,
+    estimatedRowHeight: 196,
     version: "models:" + env.changed.Version() + ":" + String(prefs.tab) + ":" + String(prefs.sort) + ":" + String(prefs.profile) + ":" + String(prefs.tokensIn) + ":" + String(prefs.tokensOut) + ":" + String(prefs.fx),
     rowKey: (i) => shown[i].key,
     gap: 8,
@@ -415,7 +481,7 @@ function renderList(ui, env) {
     px: 12,
     pb: 12,
     label: S.reg.panelTitle,
-    renderRow: (i) => renderCard(ui, env, shown[i], evaluation.byKey.get(shown[i].key), ctx, frontier),
+    renderRow: (i) => renderCard(ui, env, shown[i], evaluation, ctx, frontier),
   });
 
   return ui.col({ w: "full", h: "full", gap: 0 }, [headerBox, list]);
@@ -435,6 +501,19 @@ function activeFilterCount(prefs) {
   if (f.tools) n++;
   if (f.vision) n++;
   return n;
+}
+
+/** Opções do filtro de provedor (rótulo do provedor + "todos"), montadas do catálogo. */
+function providerOptions(S, data) {
+  const options = [{ value: "all", label: S.filters.providerAll }];
+  const seen = new Set();
+  for (const m of data.models) {
+    if (!seen.has(m.providerId)) {
+      seen.add(m.providerId);
+      options.push({ value: m.providerId, label: m.providerLabel });
+    }
+  }
+  return options;
 }
 
 function statusBlock(ui, env, data) {
@@ -489,23 +568,12 @@ function filtersPanel(ui, env, data) {
   const prefs = env.prefs;
   const actions = env.actions;
   const f = prefs.filters || {};
-  const providers = [{ value: "all", label: S.filters.providerAll }];
-  const seen = new Set();
-  for (const m of data.models) {
-    if (!seen.has(m.providerId)) {
-      seen.add(m.providerId);
-      providers.push({ value: m.providerId, label: m.providerLabel });
-    }
-  }
+  // O filtro de provedor mora no cabeçalho (linha da busca); aqui ficam os demais.
   const ctxOptions = [{ value: "0", label: S.filters.ctxAny }].concat(
     [32000, 128000, 200000, 400000, 1000000].map((n) => ({ value: String(n), label: fill(S.filters.ctx, { n: fmt.fmtTokens(n) }) }))
   );
   return ui.col({ w: "full", gap: 8, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [
     ui.row({ w: "full", gap: 8, align: "center", wrap: true }, [
-      ui.col({ gap: 2, minW: 150, grow: 1 }, [
-        ui.text(S.filters.provider, { size: 11, color: "text-weak" }),
-        ui.select({ value: f.provider || "all", options: providers, onChange: (ev) => actions.setFilter({ provider: ev.value }) }),
-      ]),
       ui.col({ gap: 2, minW: 150, grow: 1 }, [
         ui.text(S.filters.minContext, { size: 11, color: "text-weak" }),
         ui.select({
@@ -639,7 +707,7 @@ function priceLine(m, Sx) {
   return S.price.none;
 }
 
-function scoreParts(m, Sx) {
+function scoreParts(m, Sx, opts) {
   const S = Sx || PT;
   const d = m.dims || {};
   const parts = [];
@@ -648,20 +716,45 @@ function scoreParts(m, Sx) {
   if (d.coding != null) parts.push(S.dims.coding + " " + round0(d.coding));
   if (d.agentic != null) parts.push(S.dims.agentic + " " + round0(d.agentic));
   if (d.documents != null) parts.push(S.dims.documents + " " + round0(d.documents));
-  if (m.bench.speed != null) parts.push(S.dims.speed + " " + fmt.fmtSpeed(m.bench.speed));
+  // No cartão a velocidade mora no quadro da direita (com o TTFT), então a linha de
+  // notas a omite para não duplicar; o detalhe e a comparação continuam completos.
+  if ((!opts || !opts.noSpeed) && m.bench.speed != null) parts.push(S.dims.speed + " " + fmt.fmtSpeed(m.bench.speed));
   return parts;
 }
 
-function renderCard(ui, env, m, e, ctx, frontier) {
+/** Rótulo de uma oferta no seletor do cartão: "OpenRouter · grátis". */
+function offerLabel(S, o) {
+  const cls = o.className === "free" ? S.card.offerFree : o.className === "plan" ? S.card.offerPlan : S.card.offerPaid;
+  return o.providerLabel + " · " + cls;
+}
+
+/**
+ * Cartão de UM modelo (família): reúne as ofertas do mesmo modelo em todos os provedores
+ * e variantes de preço. A oferta ativa é escolhida pelos pills "Ofertas" e fica guardada
+ * em state.ui["offer:<família>"]; sem escolha válida, vale a primeira da lista ordenada.
+ */
+function renderCard(ui, env, fam, evaluation, ctx, frontier) {
   const S = env.strings;
   const prefs = env.prefs;
+  const state = env.state;
   const actions = env.actions;
+
+  // Ofertas da família vêm do índice com o catálogo inteiro: os pills mostram também as
+  // ofertas fora do filtro/aba atual, para o usuário poder trocar de oferta ali mesmo.
+  const indexed = ctx.families && ctx.families.get(fam.key);
+  const allOffers = indexed && indexed.offers.length ? indexed.offers : fam.offers;
+  const savedKey = state && state.ui ? state.ui["offer:" + fam.key] : null;
+  let m = savedKey ? allOffers.find((o) => o.key === savedKey) : null;
+  if (!m) m = fam.primary;
+
+  const e = evaluation.byKey.get(m.key);
+  const isFree = m.className === "free";
   const fav = prefs.fav.includes(m.key);
   const cmp = prefs.cmp.includes(m.key);
   const onFrontier = !!(frontier && frontier.some((p) => p.key === m.key));
   const fit = e && e.fit ? e.fit : null;
   const evBadge = evidenceBadge(S, m.bench && m.bench.evidence ? m.bench.evidence : null);
-  const parts = scoreParts(m, S);
+  const parts = scoreParts(m, S, { noSpeed: true });
   const notesText = parts.length ? parts.join(" · ") + sourceSuffix(m, env.getView()) : S.card.semBenchmark;
   const reason =
     ctx.sort === "recomendado" && e
@@ -672,7 +765,27 @@ function renderCard(ui, env, m, e, ctx, frontier) {
     (m.limit.output != null ? fill(S.card.outMax, { v: fmt.fmtTokens(m.limit.output) }) : "");
   const priceVia = m.priceFallback && m.priceSource ? fill(S.price.via, { src: srcName(S, m.priceSource) }) : "";
 
-  // ---- coluna da esquerda: identidade, preço e notas ----
+  // Desempenho do quadro da direita: velocidade e TTFT. O TTFT não aparecia em lugar
+  // nenhum do cartão; a velocidade saiu da linha de notas para não ficar duplicada.
+  let perfText = "";
+  if (m.bench.speed != null && m.bench.ttft != null) {
+    perfText = fill(S.card.perf, { v: fmt.fmtSpeed(m.bench.speed), t: fmt.fmtTtft(m.bench.ttft) });
+  } else if (m.bench.speed != null) {
+    perfText = fmt.fmtSpeed(m.bench.speed);
+  } else if (m.bench.ttft != null) {
+    perfText = fill(S.card.perfTtft, { t: fmt.fmtTtft(m.bench.ttft) });
+  }
+
+  // ---- coluna da esquerda: identidade, ofertas, preço e notas ----
+  const familyBadges = [];
+  if (allOffers.length > 1) {
+    familyBadges.push(ui.badge({ key: "b-noffers", text: fill(S.card.offerCount, { n: allOffers.length }), variant: "accent" }));
+    const classes = new Set(allOffers.map((o) => o.className));
+    if (classes.has("free") && !isFree) familyBadges.push(ui.badge({ key: "b-also-free", text: S.card.alsoFree, variant: "subtle" }));
+    if (classes.has("paid") && m.className !== "paid") familyBadges.push(ui.badge({ key: "b-also-paid", text: S.card.alsoPaid, variant: "subtle" }));
+    if (classes.has("plan") && m.className !== "plan") familyBadges.push(ui.badge({ key: "b-also-plan", text: S.card.alsoPlan, variant: "subtle" }));
+  }
+
   const left = [];
   left.push(
     ui.row({ key: "badges", w: "full", align: "center", gap: 5, wrap: true }, [
@@ -681,14 +794,27 @@ function renderCard(ui, env, m, e, ctx, frontier) {
       fit ? ui.badge({ key: "b-fit", text: fitBadgeText(S, fit), variant: fitVariant(fit.status) }) : null,
       evBadge ? ui.badge({ key: "b-ev", text: evBadge.text, variant: evBadge.variant }) : null,
       onFrontier ? ui.badge({ key: "b-front", text: S.card.frontier, variant: "accent" }) : null,
+      ...familyBadges,
     ])
   );
   left.push(ui.text(m.name, { key: "name", size: 15, weight: "semibold", color: "text-strong", noWrap: true, truncate: true }));
   left.push(ui.text(m.fullId + "  ·  " + m.providerLabel, { key: "id", size: 11, mono: true, color: "text-weaker", noWrap: true, truncate: true, selectable: true }));
-  if (e && e.quality != null) {
-    left.push(ui.progressBar({ key: "qbar", value: e.quality, max: 100, height: 4, tone: scoreTone(e.quality), w: "full" }));
+  // Seletor de oferta: todas as ofertas da família, mesmo as fora do filtro/aba atual.
+  if (allOffers.length > 1) {
+    left.push(
+      ui.row({ key: "offers", w: "full", align: "center", gap: 4, wrap: true }, [
+        ui.text(S.card.offersLabel, { key: "olabel", size: 11, color: "text-weak" }),
+        ...allOffers.map((o) =>
+          ui.pill({ key: "of-" + o.key, text: offerLabel(S, o), pressed: o.key === m.key, onPress: () => actions.setOffer(fam.key, o.key) })
+        ),
+      ])
+    );
   }
-  left.push(ui.text(priceLine(m, S) + priceVia + " · " + limitText, { key: "price", size: 12, color: "text-base", noWrap: true, truncate: true }));
+  // Preço + limites na linha principal só para quem paga; no gratuito os limites vão para
+  // o quadro da direita e o preço zero fica no rodapé, discreto.
+  if (!isFree) {
+    left.push(ui.text(priceLine(m, S) + priceVia + " · " + limitText, { key: "price", size: 12, color: "text-base", noWrap: true, truncate: true }));
+  }
   left.push(ui.text(notesText, { key: "notes", size: 11, color: parts.length ? "text-base" : "text-weaker", noWrap: true, truncate: true }));
   if (reason) left.push(ui.text(fill(S.card.why, { reason: reason }), { key: "why", size: 11, color: "text-weak", noWrap: true, truncate: true }));
 
@@ -708,12 +834,19 @@ function renderCard(ui, env, m, e, ctx, frontier) {
     );
   }
 
-  // ---- quadro da direita: custo no cenário + nota ----
+  // ---- quadro da direita: três zonas — valor, desempenho e nota no rodapé ----
+  // O quadro é esticado pela coluna esquerda (que é mais alta), então o conteúdo é
+  // distribuído com justify "between": valor no topo, nota colada no pé. O espaço que
+  // sobra vira respiração entre as zonas em vez de buraco embaixo do bloco.
   const cost = e ? e.cost : null;
   let costMain = "—";
   let costMainColor = "text-strong";
   let costSub = "";
-  if (cost) {
+  if (isFree) {
+    // Grátis: o quadro vira a caixa de limites (o preço zero fica no rodapé do cartão).
+    costMain = m.limit.context != null ? fill(S.card.boxCtx, { v: fmt.fmtTokens(m.limit.context) }) : S.card.contextNone;
+    costSub = m.limit.output != null ? fill(S.card.boxOut, { v: fmt.fmtTokens(m.limit.output) }) : S.card.boxNoOut;
+  } else if (cost) {
     if (cost.kind === "free") {
       costMain = S.card.cost.freeMain;
       costMainColor = "status-success";
@@ -734,20 +867,40 @@ function renderCard(ui, env, m, e, ctx, frontier) {
       costMainColor = "text-weaker";
     }
   }
-  const rightBox = ui.col({ key: "costbox", w: 168, pad: 9, gap: 3, fill: "surface-2", radius: 8 }, [
-    ui.text(scenarioLabelOf(S, ctx.scenario), { key: "cl", size: 10, color: "text-weaker", noWrap: true, truncate: true }),
-    ui.text(costMain, { key: "cv", size: 15, weight: "semibold", color: costMainColor, noWrap: true, truncate: true }),
-    ui.text(costSub, { key: "cs", size: 10, color: "text-weaker", noWrap: true, truncate: true }),
+
+  // Zona 1 (topo): rótulo do cenário (só pago) + valor principal + sub.
+  const boxTop = [];
+  // No gratuito não cabe o rótulo do cenário de custo: o quadro é de limites, não de preço.
+  if (!isFree) boxTop.push(ui.text(scenarioLabelOf(S, ctx.scenario), { key: "cl", size: 10, color: "text-weaker", noWrap: true, truncate: true }));
+  boxTop.push(ui.text(costMain, { key: "cv", size: 15, weight: "semibold", color: costMainColor, noWrap: true, truncate: true }));
+  boxTop.push(ui.text(costSub, { key: "cs", size: 10, color: "text-weaker", noWrap: true, truncate: true }));
+
+  // Zona 2 (meio): barra de qualidade (veio da coluna esquerda) + velocidade/TTFT.
+  const boxMid = [];
+  if (e && e.quality != null) boxMid.push(ui.progressBar({ key: "qbar", value: e.quality, max: 100, height: 4, tone: scoreTone(e.quality), w: "full" }));
+  if (perfText) boxMid.push(ui.text(perfText, { key: "cp", size: 10, color: "text-weak", noWrap: true, truncate: true }));
+
+  // Zona 3 (rodapé): divisor + nota com a pontuação, colada no fim do quadro.
+  const boxBot = [
     ui.divider({ key: "cd" }),
     ui.row({ key: "cr", w: "full", align: "center", gap: 4 }, [
       ui.text(S.card.note, { key: "crl", size: 10, color: "text-weaker", grow: 1, noWrap: true }),
       scoreBadgeNode(ui, S, e ? e.quality : null, "crb"),
     ]),
-  ]);
+  ];
+
+  const rightBox = ui.col(
+    { key: "costbox", w: 168, pad: 9, gap: 3, fill: "surface-2", radius: 8, justify: "between" },
+    [
+      ui.col({ key: "top", w: "full", gap: 3 }, boxTop),
+      boxMid.length ? ui.col({ key: "mid", w: "full", gap: 3 }, boxMid) : null,
+      ui.col({ key: "bot", w: "full", gap: 3 }, boxBot),
+    ]
+  );
 
   return ui.col(
     {
-      key: m.key,
+      key: fam.key,
       w: "full",
       pad: 11,
       gap: 6,
@@ -784,6 +937,11 @@ function renderCard(ui, env, m, e, ctx, frontier) {
           onPress: () => actions.toggleFav(m.key),
         }),
       ]),
+      // Grátis: preço zero + origem, no pé do cartão e bem discreto (os limites já estão
+      // no quadro da direita; quem paga continua com preço na linha principal).
+      isFree
+        ? ui.text(priceLine(m, S) + priceVia, { key: "pfree", size: 10, color: "text-weaker", noWrap: true, truncate: true })
+        : null,
     ]
   );
 }
@@ -1236,6 +1394,7 @@ function renderHelp(ui, env) {
       para(ui, "e1", fill(esc.lines[0], { n: data ? data.models.length : 0, or: data ? data.models.filter((m) => m.providerId === "openrouter").length : 0, oc: data ? data.models.filter((m) => m.providerId === "opencode").length : 0 })),
       para(ui, "e2", esc.lines[1]),
       para(ui, "e3", esc.lines[2]),
+      para(ui, "e4", esc.lines[3]),
     ])
   );
 

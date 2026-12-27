@@ -20,6 +20,7 @@ const limits = require(path.join(root, "core", "limits.js"));
 const evidence = require(path.join(root, "core", "evidence.js"));
 const i18n = require(path.join(root, "core", "i18n.js"));
 const uiMod = require(path.join(root, "ui.js"));
+const fill = i18n.fill;
 
 const aliases = require(path.join(root, "manual", "aliases.js"));
 const planConfig = require(path.join(root, "manual", "planConfig.js"));
@@ -971,7 +972,7 @@ function renderEnv(view, screen, over) {
     state: state,
     prefs: prefs,
     changed: { Version: () => "1" },
-    searchEditor: { Version: () => "1", Text: () => "" },
+    searchEditor: { Version: () => "1", Text: () => (over.search != null ? String(over.search) : "") },
     prefsVersion: () => "1",
     getView: () => view,
     actions: new Proxy({}, { get: () => noOp }),
@@ -1059,6 +1060,230 @@ test("interface: limites desconhecidos aparecem como 'LIMITES ?' na lista", () =
       "o detalhe deveria dizer que a compatibilidade não foi presumida"
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// 6e. Famílias: UM cartão por modelo, com as ofertas de todos os provedores
+// ---------------------------------------------------------------------------
+
+test("família: a chave agrupa variantes de preço do mesmo modelo e preserva nomes distintos", () => {
+  const k = catalog.familyKeyOf;
+  eq(k("GLM 5.3 (free)"), "glm 5 3", "a oferta com sufixo (free) deveria virar a chave do modelo");
+  eq(k("GLM 5.3"), "glm 5 3", "o nome sem parênteses deveria dar a mesma chave");
+  eq(k("glm 5 3"), "glm 5 3", "caixa e pontuação não mudam a chave");
+  assert(k("GLM 5.3 (free)") === k("GLM 5.3"), "a oferta grátis e a paga do mesmo modelo devem compartilhar a chave");
+  // "Free Models Router" é um roteador, não a variante gratuita de "Models Router": o sufixo
+  // " free" só sai do FIM do nome, então o nome do roteador não pode se fundir com outro modelo.
+  eq(k("Free Models Router"), "free models router", "o nome do roteador não deve virar uma variante free");
+  assert(k("Free Models Router") !== k("Models Router"), "o roteador não deve se fundir com outro modelo");
+
+  // NUNCA unir snapshots, gerações ou modelos diferentes por "parecido": o que
+  // distingue o modelo fica na chave (datas entre parênteses e o "+").
+  assert(k("GPT-4o (2024-11-20)") !== k("GPT-4o"), "snapshots com data não podem se fundir com o alias");
+  assert(k("GPT-4o (2024-11-20)") !== k("GPT-4o (2024-08-06)"), "dois snapshots diferentes não podem se fundir");
+  assert(k("GPT-4o mini") !== k("GPT-4o-mini (2024-07-18)"), "alias e snapshot datado continuam separados");
+  assert(k("Command A+") !== k("Command A"), "'Command A+' é outro modelo do que 'Command A'");
+  assert(k("Command R+") !== k("Command R"), "'Command R+' é outro modelo do que 'Command R'");
+  assert(k("Gemma 4 31B IT") !== k("Gemma 4 31B"), "o modo 'IT' não pode ser unido à variante base");
+
+  // O que É o mesmo modelo com outro preço/infraestrutura deve fundir.
+  assert(k("GLM 5.3 (free)") === k("GLM 5.3 (TEE)") && k("GLM 5.3 (TEE)") === k("GLM-5.3"), "grátis, TEE e pago do GLM 5.3 são a mesma família");
+  assert(k("Hy4.1 flash Free") === k("Hy4.1 flash"), "o sufixo ' Free' no fim é só a variante gratuita");
+  assert(k("Gemma 4 26B A4B  (free)") === k("Gemma 4 26B A4B  (TEE)"), "espaço duplo antes da tag não quebra a família");
+
+  // A chave vem SEMPRE do nome do modelo (familyKeyOf recebe `name`), nunca do id:
+  // os ids "z-ai/glm-5.3" e "zai/glm-5.3" são de provedores diferentes e por isso o
+  // agrupamento usa o nome — ver o teste seguinte, onde cada oferta mantém o próprio id.
+  assert(k("GLM 5.3").indexOf("glm-5.3") < 0, "a chave não deve conter o id do modelo");
+});
+
+test("família: buildViewModel dá a mesma chave a ofertas do mesmo modelo em provedores diferentes", () => {
+  const now = Date.now();
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: now,
+      source: "server",
+      directory: null,
+      models: [
+        rawModel("openrouter", "z-ai/glm-5.3", "GLM 5.3", [{ input: 3, output: 15 }], { context: 200000, output: 32000 }),
+        rawModel("openrouter", "z-ai/glm-5.3:free", "GLM 5.3 (free)", [{ input: 0, output: 0 }], { context: 200000, output: 32000 }),
+        rawModel("opencode", "zai/glm-5.3", "GLM 5.3", [{ input: 0, output: 0 }], { context: 200000, output: 32000 }),
+      ],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  eq(view.models.length, 3, "os três ids deveriam estar no catálogo");
+  const keys = view.models.map((m) => m.familyKey);
+  assert(
+    keys.every((k) => k === keys[0]),
+    "as três ofertas deveriam ter a mesma chave de família, obtido " + JSON.stringify(keys)
+  );
+  eq(new Set(view.models.map((m) => m.providerId)).size, 2, "openrouter e opencode continuam provedores distintos");
+  eq(new Set(view.models.map((m) => m.key)).size, 3, "cada oferta mantém o próprio id selecionável");
+});
+
+test("interface: um cartão por família lista as ofertas e o gratuito mostra limites + preço no rodapé", () => {
+  const now = Date.now();
+  const S = i18n.PT;
+  const FAM = "glm 5 3";
+  const FREE_KEY = "openrouter/z-ai/glm-5.3:free";
+  const PAID_KEY = "openrouter/z-ai/glm-5.3";
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: now,
+      source: "server",
+      directory: null,
+      models: [
+        rawModel("openrouter", "z-ai/glm-5.3", "GLM 5.3", [{ input: 3, output: 15 }], { context: 200000, output: 32000 }),
+        rawModel("openrouter", "z-ai/glm-5.3:free", "GLM 5.3 (free)", [{ input: 0, output: 0 }], { context: 200000, output: 32000 }),
+        rawModel("opencode", "zai/glm-5.3", "GLM 5.3", [{ input: 0, output: 0 }], { context: 200000, output: 32000 }),
+      ],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  const render = (offerKey) => {
+    const uiState = {};
+    if (offerKey) uiState["offer:" + FAM] = offerKey;
+    return renderTexts("lista", view, { strings: S, state: { ui: uiState } });
+  };
+
+  // --- sem escolha salva: UM cartão, com os pills de TODAS as ofertas da família ---
+  const base = render(null);
+  assert(base.filter((t) => t === S.card.use).length === 1, "a família deveria virar um único cartão (3 ofertas, 1 cartão)");
+  assert(base.some((t) => t === S.card.offersLabel), "o cartão deveria ter o rótulo de ofertas");
+  assert(base.some((t) => t === fill(S.card.offerCount, { n: 3 })), "o cartão deveria dizer que a família tem 3 ofertas");
+  assert(base.some((t) => t === "OpenRouter · " + S.card.offerFree), "deveria listar o pill da oferta grátis do OpenRouter");
+  assert(base.some((t) => t === "OpenRouter · " + S.card.offerPaid), "deveria listar o pill da oferta paga do OpenRouter");
+  assert(base.some((t) => t === "OpenCode · " + S.card.offerFree), "deveria listar o pill da oferta do OpenCode");
+
+  // --- oferta PAGA ativa: preço continua na linha principal, com os limites ---
+  const paid = render(PAID_KEY);
+  assert(paid.some((t) => t === S.card.alsoFree), "com a oferta paga ativa o cartão deveria avisar 'Também grátis'");
+  assert(
+    paid.some((t) => t.startsWith(fill(S.price.per1m, { in: "US$ 3", out: "US$ 15" })) && t.includes(fill(S.card.context, { v: "200 mil" }))),
+    "a oferta paga deveria mostrar preço E limites na mesma linha"
+  );
+  assert(
+    !paid.some((t) => t.startsWith(S.price.free)),
+    "com a oferta paga ativa o preço zero não deveria aparecer"
+  );
+
+  // --- oferta GRÁTIS ativa: limites viram o quadro principal, preço zero vai para o rodapé ---
+  const free = render(FREE_KEY);
+  assert(free.some((t) => t === S.card.alsoPaid), "com a oferta grátis ativa o cartão deveria avisar 'Também pago'");
+  assert(free.some((t) => t.startsWith(S.price.free)), "o preço zero deveria aparecer no rodapé do cartão");
+  assert(
+    !free.some((t) => t.includes(S.price.free) && t.includes(fill(S.card.context, { v: "200 mil" }))),
+    "no gratuito o preço zero não deve ficar encostado na linha de limites"
+  );
+  assert(free.includes(fill(S.card.boxCtx, { v: "200 mil" })), "o quadro da direita deveria mostrar o contexto");
+  assert(free.includes(fill(S.card.boxOut, { v: "32 mil" })), "o quadro da direita deveria mostrar a saída máxima");
+  assert(!free.includes(S.card.cost.freeMain), "no gratuito o quadro não deve continuar mostrando 'US$ 0'");
+  assert(!free.includes(S.card.cost.freeSub), "no gratuito o rodapé do quadro não deve dizer 'sujeito a limites'");
+
+  // --- a oferta escolhida muda o cartão inteiro (id e linha de preço) ---
+  assert(
+    free.some((t) => t.startsWith(FREE_KEY + "  ·  ")),
+    "o cartão deveria mostrar o id da oferta ativa"
+  );
+  assert(
+    paid.some((t) => t.startsWith(PAID_KEY + "  ·  ")),
+    "o cartão deveria trocar o id ao selecionar outra oferta"
+  );
+});
+
+test("interface: bloco do cartão em três zonas — valor, desempenho e nota no rodapé", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+
+  /** Procura o primeiro nó cujo predicado bate, percorrendo a árvore de fakeUi. */
+  function find(node, pred) {
+    if (node == null || typeof node !== "object") return null;
+    if (Array.isArray(node)) {
+      for (const n of node) {
+        const hit = find(n, pred);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (pred(node)) return node;
+    return find(node.children, pred);
+  }
+
+  // Alpha Um casa com LMArena + AA: tem qualidade, velocidade (50) e TTFT (0,9 s).
+  for (const S of [i18n.PT, i18n.EN]) {
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: S }));
+    const card = find(tree, (n) => n.type === "col" && n.props && n.props.key === "alpha um");
+    assert(card, "o cartão da família Alpha Um deveria existir");
+
+    const box = find(card, (n) => n.props && n.props.key === "costbox");
+    assert(box, "o cartão deveria ter o quadro da direita");
+    eq(box.props.justify, "between", "o quadro deveria distribuir as zonas com justify: between");
+
+    const zones = (box.children || []).filter(Boolean);
+    eq(zones.length, 3, "o quadro deveria ter as três zonas (topo, meio, rodapé)");
+    eq(zones[0].props.key, "top", "zona 1 = valor no topo");
+    eq(zones[1].props.key, "mid", "zona 2 = desempenho no meio");
+    eq(zones[2].props.key, "bot", "zona 3 = nota no rodapé");
+
+    // A barra de qualidade migrou da coluna esquerda para a zona do meio do quadro.
+    assert(find(zones[1], (n) => n.type === "progressBar"), "a zona do meio deveria ter a barra de qualidade");
+    const left = find(card, (n) => n.props && n.props.key === "left");
+    assert(left, "o cartão deveria ter a coluna esquerda");
+    assert(!find(left, (n) => n.type === "progressBar"), "a coluna esquerda não deveria mais ter a barra");
+
+    // A nota com a pontuação fica na zona de rodapé do quadro.
+    assert(collectTexts(zones[2]).includes(S.card.note), "o rodapé do quadro deveria ter a nota");
+
+    // Velocidade + TTFT aparecem no quadro e NÃO se repetem na linha de notas.
+    const perf = fill(S.card.perf, { v: "50 tok/s", t: "900 ms" });
+    assert(collectTexts(zones[1]).includes(perf), "a zona do meio deveria mostrar '" + perf + "'");
+    const texts = collectTexts(tree);
+    assert(!texts.some((t) => t.indexOf(S.dims.speed + " 50 tok/s") >= 0), "a linha de notas não deveria repetir a velocidade");
+  }
+});
+
+test("interface: aplicar filtro recria a lista (rolagem volta ao topo) e interagir com cartão preserva", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+
+  /** Renderiza a lista e devolve a chave do nó virtualList. */
+  const listKey = (over) => {
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", over || {}));
+    let hit = null;
+    (function walk(n) {
+      if (hit || n == null || typeof n !== "object") return;
+      if (Array.isArray(n)) {
+        for (const x of n) walk(x);
+        return;
+      }
+      if (n.type === "virtualList") {
+        hit = n;
+        return;
+      }
+      walk(n.children);
+    })(tree);
+    assert(hit, "a lista deveria renderizar o virtualList");
+    return hit.props.key;
+  };
+
+  const base = listKey(null);
+
+  // --- mudar o conjunto ou a ordem das linhas => chave nova => nó recriado => topo ---
+  assert(listKey({ prefs: { tab: "gratuitos" } }) !== base, "trocar de aba deveria mudar a chave da lista");
+  assert(listKey({ prefs: { sort: "custo" } }) !== base, "mudar a ordenação deveria mudar a chave");
+  assert(listKey({ prefs: { profile: "rapida" } }) !== base, "mudar o perfil deveria mudar a chave");
+  assert(listKey({ prefs: { scenario: "conversa" } }) !== base, "mudar o cenário deveria mudar a chave");
+  assert(listKey({ prefs: { tokensIn: 2000 } }) !== base, "mudar os tokens do cenário deveria mudar a chave");
+  assert(listKey({ prefs: { filters: { provider: "openrouter", minContext: 0, tools: false, vision: false } } }) !== base, "mudar o provedor deveria mudar a chave");
+  assert(listKey({ prefs: { filters: { provider: "all", minContext: 400000, tools: false, vision: false } } }) !== base, "mudar o contexto mínimo deveria mudar a chave");
+  assert(listKey({ prefs: { filters: { provider: "all", minContext: 0, tools: true, vision: false } } }) !== base, "ligar o filtro de ferramentas deveria mudar a chave");
+  assert(listKey({ search: "alpha" }) !== base, "digitar na busca deveria mudar a chave");
+
+  // --- interagir com um cartão ou painel NÃO pode resetar a rolagem ---
+  eq(listKey({ prefs: { fav: ["openrouter/acme/alpha-um"] } }), base, "favoritar não deve resetar a rolagem");
+  eq(listKey({ prefs: { cmp: ["openrouter/acme/alpha-um"] } }), base, "comparar não deve resetar a rolagem");
+  eq(listKey({ prefs: { fx: 6.5 } }), base, "mudar a cotação não deve resetar a rolagem");
+  eq(listKey({ state: { ui: { "offer:alpha um": "openrouter/acme/alpha-um" } } }), base, "trocar a oferta do cartão não deve resetar a rolagem");
+  eq(listKey({ state: { ui: { filtersOpen: false, criteriaOpen: false } } }), base, "abrir/fechar painéis não deve resetar a rolagem");
 });
 
 // ---------------------------------------------------------------------------

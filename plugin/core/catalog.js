@@ -5,7 +5,7 @@
 // Artificial Analysis, LMArena, OpenRouter API e models.dev só enriquecem esses mesmos modelos.
 
 const { normText, numOrNull, percentileOf, percentileFromRank } = require("./util.js");
-const { buildCandidates } = require("./normalize.js");
+const { buildCandidates, stripFreeSuffix } = require("./normalize.js");
 const { buildAaIndex, matchAa, buildAaDistributions, rowToObject } = require("./aa.js");
 const { LM_CATEGORIES, buildLmStore, matchLm, lmLatestDate } = require("./lmarena.js");
 const { normalizeTiers, tiersFromOpenRouter } = require("./pricing.js");
@@ -41,6 +41,41 @@ function freeTierNote(providerId, S) {
 
 function anyQuality(dims) {
   return !!(dims && (dims.general != null || dims.writing != null || dims.coding != null || dims.agentic != null || dims.documents != null));
+}
+
+/**
+ * Chave de família do modelo: agrupa as MESMAS ofertas do mesmo modelo espalhadas
+ * por provedores e variantes de preço (ex.: GLM 5.3 gratuito e pago no OpenRouter,
+ * grátis no OpenCode e no NVIDIA viram um só cartão com seleção de oferta).
+ *
+ * Regra CONSERVADORA — só sai o que não identifica o modelo:
+ *   • tags de preço/infra no fim do nome: "(free)", "(TEE)" e o sufixo " Free"
+ *     (o mesmo modelo com outro preço ou outra infraestrutura de execução);
+ *   • tudo o mais fica: datas/snapshot ("(2024-11-20)"), "+" ("Command A+") e
+ *     quaisquer outras tags distinguem modelos diferentes e jamais podem ser unidos.
+ * A chave vem sempre do NOME, nunca do id: o mesmo modelo tem ids distintos em
+ * cada provedor (ids não entram aqui de forma alguma).
+ */
+function familyKeyOf(name) {
+  let s = String(name == null ? "" : name).trim();
+  let guard = 0;
+  while (guard++ < 6) {
+    const next = s.replace(/\s*\((?:free|tee)\)\s*$/i, "");
+    if (next === s) break;
+    s = next;
+  }
+  // Normaliza mantendo o que DISTINGUE modelos: dígitos (datas/snapshots) e "+".
+  const base = s
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[’']/g, "")
+    .replace(/\+/g, " plus ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  // Variantes gratuitas também vêm como sufixo " Free" já normalizado.
+  const free = stripFreeSuffix(base).base;
+  return free || base || normText(name);
 }
 
 /** Constrói a visão completa. `manual` = { aliases, planConfig, freeConfig, lmSnapshot }. */
@@ -243,6 +278,7 @@ function buildViewModel(opts) {
     const base = tiers.length ? tiers[0] : null;
     models.push({
       key: key,
+      familyKey: familyKeyOf(name),
       providerId: providerId,
       providerLabel: providerLabel(providerId),
       id: id,
@@ -391,6 +427,7 @@ module.exports = {
   PROVIDER_LABELS,
   providerLabel,
   freeTierNote,
+  familyKeyOf,
   buildViewModel,
   priceDivergenceWarnings,
   pickLmEvidence,

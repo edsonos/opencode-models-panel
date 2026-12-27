@@ -67,7 +67,10 @@ function normalizePrefs(raw) {
   if (!TAB_IDS.includes(p.tab)) p.tab = "todos";
   if (!SORT_IDS.includes(p.sort)) p.sort = "recomendado";
   if (!["auto", "pt", "en"].includes(p.lang)) p.lang = "auto";
-  if (!["all", "openrouter", "opencode"].includes(p.filters.provider)) p.filters.provider = "all";
+  // Provedor: aceita qualquer id não-vazio vindo do catálogo (google, nvidia, groq…);
+  // "all" é o seletor de "todos". O filtro é normalizado para minúsculas.
+  const prov = typeof p.filters.provider === "string" ? p.filters.provider.trim().toLowerCase() : "";
+  p.filters.provider = prov || "all";
   p.filters.minContext = Math.max(0, Number(p.filters.minContext) || 0);
   p.filters.tools = !!p.filters.tools;
   p.filters.vision = !!p.filters.vision;
@@ -522,6 +525,11 @@ module.exports = plugin.defineWindow((ctx) => {
     setFilter: (patch) => {
       Object.assign(prefs.filters, patch || {});
       savePrefs();
+      changed.Fire();
+    },
+    setOffer: (familyKey, modelKey) => {
+      if (typeof familyKey !== "string" || !familyKey) return;
+      state.ui["offer:" + familyKey] = modelKey || null;
       changed.Fire();
     },
     clearFilters: () => {
