@@ -2,6 +2,8 @@
 
 [English](README.md) | **[Português (Brasil)](README.pt-BR.md)**
 
+**Versão atual: 1.5.0** — [todas as versões](https://github.com/edsonos/opencode-models-panel/releases)
+
 Um painel para a barra lateral do **OpenCode Desktop** para consultar, comparar e escolher os modelos de IA **que você realmente pode usar** — os do seu próprio catálogo conectado do OpenCode — enriquecidos com preço público, janela de contexto, capacidades e benchmarks.
 
 ![Painel Modelos em português](docs/screenshots/pt-list.png)

@@ -2,6 +2,8 @@
 
 **[English](README.md)** | [Português (Brasil)](README.pt-BR.md)
 
+**Current version: 1.5.0** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
+
 A sidebar panel for **OpenCode Desktop** that lets you browse, compare and pick the AI models **you can actually use** — the ones in your own OpenCode connected catalog — enriched with public pricing, context window, capabilities and benchmark data.
 
 ![Models panel in English](docs/screenshots/en-list.png)
