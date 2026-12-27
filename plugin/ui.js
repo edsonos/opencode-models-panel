@@ -6,6 +6,7 @@
 
 const fmt = require("./core/format.js");
 const pricing = require("./core/pricing.js");
+const limits = require("./core/limits.js");
 const rank = require("./core/rank.js");
 const { LM_CATEGORIES } = require("./core/lmarena.js");
 const { normText } = require("./core/util.js");
@@ -44,6 +45,76 @@ function scoreTone(v) {
 function scoreBadgeNode(ui, S, v, key) {
   if (v == null) return ui.badge({ key: key, text: S.card.semBenchmark, variant: "subtle" });
   return ui.badge({ key: key, text: round0(v) + "/100", variant: scoreTone(v), mono: true });
+}
+
+// ---------------------------------------------------------------------------
+// Encaixe do cenário (limites do modelo) e confiança da evidência
+// ---------------------------------------------------------------------------
+
+/** Texto curto do selo de encaixe: VIÁVEL / LIMITADO / INVIÁVEL / LIMITES ? */
+function fitBadgeText(S, fit) {
+  const F = S.fit;
+  if (!F || !fit) return "";
+  return F[fit.status] || fit.status;
+}
+
+function fitVariant(status) {
+  if (status === "ok") return "success";
+  if (status === "limited") return "warning";
+  if (status === "infeasible") return "danger";
+  return "neutral";
+}
+
+/** Texto longo do encaixe ("viável no cenário", "inviável no cenário"…). */
+function fitLong(S, status) {
+  const F = S.fit;
+  return (F && F[status + "Long"]) || status;
+}
+
+/** Frase explicando o encaixe (motivos em português/inglês). */
+function fitWhy(S, fit) {
+  if (!fit) return "";
+  const F = S.fit;
+  const parts = [];
+  for (const r of fit.reasons) {
+    if (r === "context") parts.push(fill(F.ctxOver, { total: fmt.fmtTokens(fit.need.total), ctx: fmt.fmtTokens(fit.context) }));
+    else if (r === "output") parts.push(fill(F.outOver, { out: fmt.fmtTokens(fit.need.output), max: fmt.fmtTokens(fit.output) }));
+    else if (r === "tightContext" || r === "tightOutput") parts.push(F.tight);
+    else if (r === "unknownContext") parts.push(F.unknownCtx);
+    else if (r === "unknownOutput") parts.push(F.unknownOut);
+  }
+  return parts.join("; ");
+}
+
+/** Frase do encaixe; sem o travessão sobrando quando não há motivo a mostrar. */
+function fitPhrase(S, tpl, params) {
+  const text = fill(tpl, params);
+  return params.why ? text : text.replace(/\s*—\s*$/, "");
+}
+
+function evidenceLevelLabel(S, level) {
+  const E = S.evidence;
+  return (E && E[level]) || level;
+}
+
+/** Selo de confiança da evidência no cartão (só quando há benchmark). */
+function evidenceBadge(S, ev) {
+  if (!ev || !ev.overall) return null;
+  const E = S.evidence;
+  const level = evidenceLevelLabel(S, ev.overall);
+  const variant = ev.overall === "high" ? "success" : ev.overall === "medium" ? "subtle" : ev.overall === "low" ? "warning" : "neutral";
+  const text = ev.lm && ev.lm.n != null ? fill(E.badgeN, { level: level, n: fmt.fmtInt(ev.lm.n) }) : fill(E.badge, { level: level });
+  return { text: text, variant: variant };
+}
+
+/** Resumo de evidência de uma fonte para a linha de detalhe. */
+function evidenceSourceText(S, e) {
+  const E = S.evidence;
+  if (!e) return E.noBench;
+  const level = evidenceLevelLabel(S, e.level);
+  if (e.n == null) return fill(E.lmValueNoN, { level: level });
+  const kindLabel = e.metric === "score" ? S.detail.sessions : S.detail.votes;
+  return fill(E.lmValue, { level: level, n: fmt.fmtInt(e.n), kind: kindLabel }) + (e.aged ? E.aged : "");
 }
 
 /** Traduz o nome de uma fonte de preço/contexto ("catálogo do OpenCode", "OpenRouter", "models.dev"). */
@@ -487,12 +558,22 @@ function criteriaPanel(ui, env, data, evaluation, frontier, scenario, profile) {
   const frontierList = frontier.length
     ? frontier.map((p) => fill(S.criteria.frontierItem, { name: p.name, q: Math.round(p.quality), cost: p.cost === 0 ? S.criteria.frontierFree : fmt.fmtUsd(p.cost) })).join(", ")
     : S.criteria.frontierNone;
+  const infeasible = data.models.filter((m) => {
+    const e = evaluation.byKey.get(m.key);
+    return e && e.fit && e.fit.status === "infeasible";
+  }).length;
+  const fitLine = infeasible
+    ? fill(S.criteria.fit, { n: infeasible, t: data.models.length })
+    : fill(S.criteria.fitNone, { t: data.models.length });
   const lines = [
     fill(S.criteria.profile, { name: profileLabelOf(S, profile.id), text: (S.profiles[profile.id] && S.profiles[profile.id].text) || "" }),
     fill(S.criteria.sort, { name: sortLabel, help: sortHelp }),
     fill(S.criteria.formula, { ref: evaluation.ref != null ? fmt.fmtUsd(evaluation.ref) : "—" }),
+    fitLine,
     S.criteria.cb,
     S.criteria.dims,
+    S.criteria.tiers,
+    S.criteria.evidence,
     fill(S.criteria.frontier, { list: frontierList }),
   ];
   return ui.col({ w: "full", gap: 4, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [
@@ -578,6 +659,8 @@ function renderCard(ui, env, m, e, ctx, frontier) {
   const fav = prefs.fav.includes(m.key);
   const cmp = prefs.cmp.includes(m.key);
   const onFrontier = !!(frontier && frontier.some((p) => p.key === m.key));
+  const fit = e && e.fit ? e.fit : null;
+  const evBadge = evidenceBadge(S, m.bench && m.bench.evidence ? m.bench.evidence : null);
   const parts = scoreParts(m, S);
   const notesText = parts.length ? parts.join(" · ") + sourceSuffix(m, env.getView()) : S.card.semBenchmark;
   const reason =
@@ -587,6 +670,7 @@ function renderCard(ui, env, m, e, ctx, frontier) {
   const limitText =
     (m.limit.context != null ? fill(S.card.context, { v: fmt.fmtTokens(m.limit.context) }) : S.card.contextNone) +
     (m.limit.output != null ? fill(S.card.outMax, { v: fmt.fmtTokens(m.limit.output) }) : "");
+  const priceVia = m.priceFallback && m.priceSource ? fill(S.price.via, { src: srcName(S, m.priceSource) }) : "";
 
   // ---- coluna da esquerda: identidade, preço e notas ----
   const left = [];
@@ -594,6 +678,8 @@ function renderCard(ui, env, m, e, ctx, frontier) {
     ui.row({ key: "badges", w: "full", align: "center", gap: 5, wrap: true }, [
       ...m.badges.map((b, i) => ui.badge({ key: "b-" + i, text: b.text, variant: b.variant })),
       ui.badge({ key: "b-conn", text: S.card.connected, variant: "subtle" }),
+      fit ? ui.badge({ key: "b-fit", text: fitBadgeText(S, fit), variant: fitVariant(fit.status) }) : null,
+      evBadge ? ui.badge({ key: "b-ev", text: evBadge.text, variant: evBadge.variant }) : null,
       onFrontier ? ui.badge({ key: "b-front", text: S.card.frontier, variant: "accent" }) : null,
     ])
   );
@@ -602,7 +688,7 @@ function renderCard(ui, env, m, e, ctx, frontier) {
   if (e && e.quality != null) {
     left.push(ui.progressBar({ key: "qbar", value: e.quality, max: 100, height: 4, tone: scoreTone(e.quality), w: "full" }));
   }
-  left.push(ui.text(priceLine(m, S) + " · " + limitText, { key: "price", size: 12, color: "text-base", noWrap: true, truncate: true }));
+  left.push(ui.text(priceLine(m, S) + priceVia + " · " + limitText, { key: "price", size: 12, color: "text-base", noWrap: true, truncate: true }));
   left.push(ui.text(notesText, { key: "notes", size: 11, color: parts.length ? "text-base" : "text-weaker", noWrap: true, truncate: true }));
   if (reason) left.push(ui.text(fill(S.card.why, { reason: reason }), { key: "why", size: 11, color: "text-weak", noWrap: true, truncate: true }));
 
@@ -794,8 +880,11 @@ function renderDetail(ui, env) {
   } else if (m.className === "paid" && !m.router) {
     priceBits.push(S.detail.priceNone);
   }
-  const priceDate = m.priceSource === "models.dev" ? data.md.fetchedAt : data.catalog.fetchedAt;
+  const priceDate =
+    m.priceSource === "models.dev" ? data.md.fetchedAt : m.priceSource === "OpenRouter" ? data.or.fetchedAt : data.catalog.fetchedAt;
   priceBits.push(fill(S.detail.priceSource, { src: m.priceSource ? srcName(S, m.priceSource) : S.detail.notInformed }) + (priceDate ? fill(S.detail.obtained, { date: fmt.fmtDate(priceDate) }) : ""));
+  const cacheUsd = pricing.costWithFullCache(m, prefs.tokensIn, prefs.tokensOut);
+  if (cacheUsd != null) priceBits.push(fill(S.scenario.cacheLine, { usd: fmt.fmtUsd(cacheUsd) }));
 
   children.push(ui.col({ w: "full", gap: 3, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [sectionTitle(ui, S.detail.priceTitle), ...priceBits.map((l, i) => ui.text(l, { key: "p-" + i, size: 12, wrap: true }))]));
 
@@ -803,11 +892,13 @@ function renderDetail(ui, env) {
   const scenRows = [];
   pricing.SCENARIOS.forEach((s) => {
     const c = pricing.costWithBrl(m, s.input, s.output, prefs.fx);
+    const sFit = limits.fitStatus(m, s.input, s.output);
     const prefix = scenarioLabelOf(S, s) + " (" + fmt.fmtTokens(s.input) + " / " + fmt.fmtTokens(s.output) + "): ";
     scenRows.push(
       ui.row({ key: s.id, w: "full", gap: 8, align: "center" }, [
         ui.text(scenarioLabelOf(S, s), { size: 12, w: 170 }),
         ui.text(fill(S.detail.tokens, { in: fmt.fmtTokens(s.input), out: fmt.fmtTokens(s.output) }), { size: 11, color: "text-weak", w: 130 }),
+        ui.badge({ key: "fit-" + s.id, text: fitBadgeText(S, sFit), variant: fitVariant(sFit.status) }),
         ui.text(scenarioCostText(m, c, s, s.input, s.output, S).replace(prefix, ""), { size: 12, grow: 1, wrap: true }),
       ])
     );
@@ -819,6 +910,19 @@ function renderDetail(ui, env) {
         { size: 11, color: "text-weak", wrap: true }
       )
     );
+    if (e.fit) {
+      scenRows.push(
+        ui.text(
+          fitPhrase(S, S.fit.line, {
+            sc: scenarioLabelOf(S, scenario),
+            toks: fmt.fmtTokens(prefs.tokensIn) + " / " + fmt.fmtTokens(prefs.tokensOut),
+            status: fitLong(S, e.fit.status),
+            why: fitWhy(S, e.fit),
+          }),
+          { size: 11, color: e.fit.status === "infeasible" ? "status-danger" : e.fit.status === "limited" ? "status-warning" : "text-weak", wrap: true }
+        )
+      );
+    }
   }
   children.push(ui.col({ w: "full", gap: 4, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [sectionTitle(ui, S.detail.scenTitle), ...scenRows]));
 
@@ -830,15 +934,30 @@ function renderDetail(ui, env) {
   if (m.capabilities.structured) capBits.push(S.detail.structured);
   if (m.capabilities.input.length) capBits.push(fill(S.detail.inputs, { list: m.capabilities.input.join(", ") }));
   const limBits = [
-    fill(S.detail.contextLine, { v: fmt.fmtTokens(m.limit.context), n: fmt.fmtInt(m.limit.context), src: m.limit.contextSource ? S.detail.srcSep + srcName(S, m.limit.contextSource) : "" }),
-    fill(S.detail.outLine, { v: fmt.fmtTokens(m.limit.output), n: fmt.fmtInt(m.limit.output), src: m.limit.outputSource ? S.detail.srcSep + srcName(S, m.limit.outputSource) : "" }),
+    { text: fill(S.detail.contextLine, { v: fmt.fmtTokens(m.limit.context), n: fmt.fmtInt(m.limit.context), src: m.limit.contextSource ? S.detail.srcSep + srcName(S, m.limit.contextSource) : "" }) },
+    { text: fill(S.detail.outLine, { v: fmt.fmtTokens(m.limit.output), n: fmt.fmtInt(m.limit.output), src: m.limit.outputSource ? S.detail.srcSep + srcName(S, m.limit.outputSource) : "" }) },
   ];
+  if (e && e.fit) {
+    limBits.push({
+      text: fitPhrase(S, S.detail.fitLine, {
+        sc: scenarioLabelOf(S, scenario),
+        toks: fmt.fmtTokens(prefs.tokensIn) + " / " + fmt.fmtTokens(prefs.tokensOut),
+        status: fitLong(S, e.fit.status),
+        why: fitWhy(S, e.fit),
+      }),
+      color: e.fit.status === "infeasible" ? "status-danger" : e.fit.status === "limited" ? "status-warning" : "text-base",
+    });
+  }
   const varPills = [ui.pill({ key: "v-default", text: S.detail.variantDefault, pressed: variant === "", onPress: () => actions.setDetailVariant("") })];
   m.variants.forEach((v) => varPills.push(ui.pill({ key: "v-" + v, text: String(v), pressed: variant === v, onPress: () => actions.setDetailVariant(v) })));
   children.push(
     ui.col({ w: "full", gap: 4, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [
       sectionTitle(ui, S.detail.capsTitle),
-      ...limBits.map((l, i) => ui.text(l, { key: "l-" + i, size: 12, wrap: true })),
+      ...limBits.map((l, i) => {
+        const opts = { key: "l-" + i, size: 12, wrap: true };
+        if (l.color) opts.color = l.color;
+        return ui.text(l.text, opts);
+      }),
       ui.text(capBits.join(" · "), { size: 12, wrap: true }),
       ui.text(S.detail.variantHint, { size: 11, color: "text-weak" }),
       ui.row({ w: "full", gap: 5, wrap: true, align: "center" }, varPills),
@@ -862,6 +981,7 @@ function renderDetail(ui, env) {
             p: round0(h.percentile),
             kind: h.metric === "score" ? S.detail.sessions : S.detail.votes,
             n: fmt.fmtInt(h.n),
+            conf: h.evidence ? evidenceLevelLabel(S, h.evidence.level) : S.evidence.none,
             name: h.name,
             date: fmt.fmtIsoDate(h.date),
           }),
@@ -900,6 +1020,17 @@ function renderDetail(ui, env) {
   } else {
     benchCols.push(ui.text(S.detail.aaNone, { size: 12, color: "text-weak" }));
   }
+  const benchEv = m.bench.evidence || {};
+  benchCols.push(
+    ui.text(fill(S.evidence.summary, { lm: evidenceSourceText(S, benchEv.lm), aa: benchEv.aa ? S.evidence.noSample : S.evidence.noBench }), {
+      size: 11,
+      wrap: true,
+      color: "text-base",
+      key: "ev-sum",
+    })
+  );
+  benchCols.push(ui.text(S.evidence.heuristic, { size: 11, color: "text-weaker", wrap: true, key: "ev-heu" }));
+  benchCols.push(ui.text(S.evidence.metrics, { size: 11, color: "text-weaker", wrap: true, key: "ev-met" }));
   const dimLine = scoreParts(m, S);
   benchCols.push(ui.text(dimLine.length ? fill(S.detail.dimsLine, { parts: dimLine.join(" · ") }) : S.detail.dimsNone, { size: 11, color: "text-weak", wrap: true }));
   children.push(ui.col({ w: "full", gap: 4, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [sectionTitle(ui, S.detail.benchTitle), ...benchCols]));
@@ -998,6 +1129,28 @@ function renderCompare(ui, env) {
   rows.push(compareRow(ui, fill(R.cost, { sc: scenarioLabelOf(S, scenario) }), models.map(costCell)));
   rows.push(compareRow(ui, R.ctx, models.map((m) => (m.limit.context != null ? fmt.fmtTokens(m.limit.context) : "—"))));
   rows.push(compareRow(ui, R.out, models.map((m) => (m.limit.output != null ? fmt.fmtTokens(m.limit.output) : "—"))));
+  rows.push(
+    compareRow(
+      ui,
+      R.fit,
+      models.map((m) => {
+        const e = evaluation.byKey.get(m.key);
+        if (!e || !e.fit) return "—";
+        return ui.badge({ key: "fit-" + m.key, text: fitBadgeText(S, e.fit), variant: fitVariant(e.fit.status) });
+      })
+    )
+  );
+  rows.push(
+    compareRow(
+      ui,
+      R.evidence,
+      models.map((m) => {
+        const ev = m.bench && m.bench.evidence;
+        if (!ev || !ev.overall) return R.sem;
+        return evidenceLevelLabel(S, ev.overall) + (ev.lm && ev.lm.n != null ? " · n=" + fmt.fmtInt(ev.lm.n) : "");
+      })
+    )
+  );
   rows.push(compareRow(ui, R.general, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.general : null))));
   rows.push(compareRow(ui, R.writing, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.writing : null))));
   rows.push(compareRow(ui, R.coding, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.coding : null))));

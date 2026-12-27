@@ -7,7 +7,7 @@ Obrigado pelo interesse! Este plugin é pequeno, sem dependências e escrito em 
 ```bash
 git clone https://github.com/edsonos/opencode-models-panel.git
 cd opencode-models-panel
-node tests/run-tests.js    # 39 testes do núcleo
+node tests/run-tests.js    # 55 testes do núcleo (inclui o render da interface)
 node tests/smoke.js        # revisão com o cache local real (opcional)
 ```
 
@@ -25,6 +25,7 @@ O plugin em si roda dentro do OpenCode Desktop (contrato de GUI 1.22+). Aponte a
 - **Nunca** inclua chaves de API em commits, capturas de tela ou issues. O arquivo `plugin/secrets/secrets-import.json` é ignorado pelo Git de propósito.
 - Nenhuma nota de benchmark pode ser inventada: modelo sem fonte confiável fica "Sem benchmark".
 - Não una gerações ou variantes diferentes de um modelo por nome parecido (a regra está em `docs/formula.md`).
+- Não presuma compatibilidade nem estatística: limite não informado = "limites desconhecidos"; amostra não publicada = "não informada". Precedência de preço: catálogo → OpenRouter → models.dev, sempre pelo mesmo id.
 - Mantenha os textos da interface em português e inglês (os dois dicionários precisam ficar em sincronia).
 - Rode `node tests/run-tests.js` antes de enviar um PR; adicione testes para qualquer comportamento novo.
 

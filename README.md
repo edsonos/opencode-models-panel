@@ -10,7 +10,7 @@ A sidebar panel for **OpenCode Desktop** that lets you browse, compare and pick 
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
-![Tests](https://img.shields.io/badge/tests-39%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-55%20passing-brightgreen)
 ![Contract](https://img.shields.io/badge/GUI%20contract-1.22%2B-8a5cf6)
 
 ## Why
@@ -29,6 +29,9 @@ And it answers those questions **only for models you can actually use**: the pan
 - **Your catalog only** — the list comes from your OpenCode server (`/api/model`), exactly like the app's own model picker. Artificial Analysis, LMArena, OpenRouter and models.dev never add models, they only enrich the ones you have.
 - **Clear categories** — tabs for **All / Free / Pay per use / Subscription-plan / Connected / Favorites**, with badges for `FREE`, `PAY PER USE`, `SUBSCRIPTION/PLAN` and `ROUTER · VARIABLE PRICE`.
 - **Cost in real scenarios** — four presets (short chat, article review, heavy story review, long coding session) with **adjustable input/output tokens**, multi-tier pricing applied automatically, USD **and** an approximate BRL value with a manual exchange rate.
+- **Scenario fit** — every card shows `VIABLE / LIMITED / INFEASIBLE / LIMITS ?` by checking the scenario's input **plus** output against the context window and the max output limit. Infeasible models leave the recommendation and the efficient frontier *for that scenario* but stay in the list, in the other sortings and in the details; unknown limits are reported, never assumed to fit.
+- **Evidence confidence** — `high / medium / low / not informed` from the sample the source actually publishes (LMArena votes/sessions) and the age of the measurement. It is a **declared heuristic**, shown next to every benchmark: the panel never invents a sample, a confidence interval or a precision.
+- **Price with an origin** — precedence *OpenCode catalog → OpenRouter → models.dev* (same id only, never by similar name), the origin shown on the card/detail, and a warning whenever two sources disagree. A real zero price, an unknown price and a router's variable price stay three different things.
 - **Benchmarks with sources and dates** — scores are 0–100 percentiles inside each source, never invented. Models without a reliable match show "No benchmark" instead of a made-up grade.
 - **8 profiles × 6 sortings** — creative writing, heavy literary review, article/Substack, code & vibe coding, project agent, research & long docs, quick & cheap task… sorted by Recommended, Performance, Cost-benefit, Lowest cost, Context or Speed.
 - **Recommended with a reason** — each card explains in one line why it ranks where it does, and the full formula is one click away (Criteria / Help).
@@ -58,8 +61,9 @@ And it answers those questions **only for models you can actually use**: the pan
 4. **Recommended** = 80% profile quality + 20% savings (50% + 50% for *Quick & cheap task*). Savings favor free models and cheap paid ones, using the median cost of paid models in your scenario.
 5. **Cost-benefit** = quality ÷ (1 + cost ÷ median) for paid models; free/subscription are not penalized.
 6. The **efficient frontier** highlights models nobody dominates on cost + quality.
+7. Before any of that, the scenario's **fit** is checked against the context window and the max output limit: infeasible models get no recommendation and no frontier spot for that scenario (their performance score is kept for the *Performance* sort), and unknown limits are flagged as "unknown limits" instead of being assumed compatible.
 
-The full, honest formula — including every weight and the name-matching rules — is in [`docs/formula.md`](docs/formula.md) (Portuguese) and inside the panel (**Criteria** and **Help** screens, in English or Portuguese).
+The full, honest formula — including every weight, the fit rules, the evidence-confidence heuristic and the name-matching rules — is in [`docs/formula.md`](docs/formula.md) (Portuguese) and inside the panel (**Criteria** and **Help** screens, in English or Portuguese).
 
 ## Data sources
 
@@ -68,11 +72,12 @@ The full, honest formula — including every weight and the name-matching rules 
 | **Your OpenCode server** (`/api/model`) | The actual connected model list, tiered pricing, context/output limits, capabilities | No (local) |
 | [Artificial Analysis](https://artificialanalysis.ai) | Intelligence index, speed (tokens/s), TTFT | Yes — free API key, 100 requests/day (this panel uses 5/day) |
 | [LMArena leaderboard](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) (via the public Hugging Face datasets server) | Human preference (Elo) for general / creative writing / coding / webdev, agent score, documents | No (a Hugging Face token is optional) |
-| [OpenRouter public API](https://openrouter.ai/models) | Public prices, announced context, tool/vision support, `~latest` aliases — used to enrich and to *warn* about divergences | No (optional key raises rate limits) |
-| [models.dev](https://models.dev) | Fills gaps in price/context/capabilities for the same catalog IDs | No |
+| [OpenRouter public API](https://openrouter.ai/models) | Public prices (input/output/cache + `min_prompt_tokens` tiers), announced context, tool/vision support, `~latest` aliases — a complementary price when the catalog has none (same id only) and a divergence check | No (optional key raises rate limits) |
+| [models.dev](https://models.dev) | Third source of price/context/capabilities for the same catalog IDs — used only when the catalog and OpenRouter have no reliable information | No |
 
 - **Caching**: everything is cached locally in the plugin's own data folder. Each source refreshes **at most once a day** on open; **Update data** forces it. A built-in LMArena snapshot (2026-12-24) is used as a fallback until the first successful collection.
 - **Failures never destroy good data**: if a source fails, the previous cache is kept, and the status chips / Help screen say exactly what failed and why.
+- **Nothing is guessed**: price precedence, unknown context/output limits and benchmark evidence confidence are declared rules (see [`docs/formula.md`](docs/formula.md)); when a source does not publish something, the panel says *not informed* instead of filling the gap.
 - **Attribution**: benchmark intelligence and speed data by [Artificial Analysis](https://artificialanalysis.ai); human-preference data from the [LMArena](https://lmarena.ai) leaderboard dataset. Prices from OpenRouter/`models.dev` may change without notice.
 
 ## Install
@@ -123,7 +128,7 @@ Turn the plugin off in **Settings › Plugins**, or remove the entry from the `p
 ## Development
 
 ```bash
-node tests/run-tests.js   # 39 unit tests (classification, pricing, ranking, cache, sources, i18n defaults)
+node tests/run-tests.js   # 55 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, UI render, i18n defaults)
 node tests/smoke.js       # full review over your real local cache: all profiles × sorts × scenarios
 ```
 

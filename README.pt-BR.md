@@ -10,7 +10,7 @@ Um painel para a barra lateral do **OpenCode Desktop** para consultar, comparar 
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-2ea043)
-![Testes](https://img.shields.io/badge/testes-39%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-55%20passando-brightgreen)
 
 ## Por quê
 
@@ -28,6 +28,9 @@ E responde **só para modelos que você pode usar de verdade**: o universo do pa
 - **Só o seu catálogo** — a lista vem do servidor do seu OpenCode (`/api/model`), igual ao seletor do app. Artificial Analysis, LMArena, OpenRouter e models.dev nunca adicionam modelos; só enriquecem os que você tem.
 - **Categorias claras** — abas **Todos / Gratuitos / Pagos por uso / Assinatura-plano / Conectados / Favoritos**, com selos `GRATUITO`, `PAGO POR USO`, `ASSINATURA/PLANO` e `ROTEADOR · PREÇO VARIÁVEL`.
 - **Custo em cenários reais** — quatro predefinições (conversa curta, revisão de artigo, revisão pesada de conto, sessão longa de código) com **tokens de entrada/saída ajustáveis**, faixas de preço por contexto aplicadas automaticamente, US$ **e** valor aproximado em reais com cotação manual.
+- **Encaixe no cenário** — cada cartão mostra `VIÁVEL / LIMITADO / INVIÁVEL / LIMITES ?` comparando entrada + saída do cenário com a janela de contexto e o limite de saída máxima. Inviáveis saem da recomendação e da fronteira eficiente **daquele cenário**, mas continuam na listagem, nas outras ordenações e nos detalhes; limites desconhecidos são informados, nunca presumidos.
+- **Confiança da evidência** — `alta / moderada / baixa / não informada` a partir da amostra que a fonte realmente publica (votos/sessões da LMArena) e da idade da medição. É uma **heurística declarada**, exibida ao lado dos benchmarks: o painel nunca inventa amostra, intervalo de confiança ou precisão.
+- **Preço com origem** — precedência *catálogo do OpenCode → OpenRouter → models.dev* (somente pelo mesmo id, nunca por nome parecido), origem visível no cartão/detalhe e aviso quando duas fontes divergem. Preço zero real, preço desconhecido e preço variável de roteador continuam três coisas diferentes.
 - **Benchmarks com fonte e data** — as notas 0–100 são percentis dentro de cada fonte, nunca inventadas. Modelos sem correspondência confiável mostram "Sem benchmark".
 - **8 perfis × 6 ordenações** — escrita criativa, revisão literária pesada, artigo/Substack, código e vibe coding, agente no projeto, pesquisa e documentos longos, tarefa rápida e barata… ordenando por Recomendado, Desempenho, Custo-benefício, Menor custo, Contexto ou Velocidade.
 - **Recomendado com motivo** — cada cartão explica em uma linha por que está ali, e a fórmula completa está a um clique (Critérios / Ajuda).
@@ -57,8 +60,9 @@ E responde **só para modelos que você pode usar de verdade**: o universo do pa
 4. **Recomendado** = 80% qualidade do perfil + 20% economia (50% + 50% em *Tarefa rápida e barata*). A economia favorece gratuitos e pagos baratos, usando a mediana dos custos pagos no seu cenário.
 5. **Custo-benefício** = qualidade ÷ (1 + custo ÷ mediana) para pagos; gratuitos e assinatura não são penalizados.
 6. A **fronteira eficiente** destaca os modelos que ninguém domina em custo + qualidade.
+7. Antes de tudo, o **encaixe do cenário** é verificado contra a janela de contexto e o limite de saída máxima: modelos inviáveis não ganham recomendação nem lugar na fronteira naquele cenário (a nota de desempenho é mantida para a ordenação **Desempenho**) e limites desconhecidos aparecem como “limites desconhecidos”, sem serem presumidos compatíveis.
 
-A fórmula completa — com todos os pesos e as regras de casamento de nomes — está em [`docs/formula.md`](docs/formula.md) e dentro do painel (telas **Critérios** e **Ajuda**).
+A fórmula completa — com todos os pesos, as regras de encaixe, a heurística de confiança da evidência e as regras de casamento de nomes — está em [`docs/formula.md`](docs/formula.md) e dentro do painel (telas **Critérios** e **Ajuda**).
 
 ## Fontes de dados
 
@@ -67,11 +71,12 @@ A fórmula completa — com todos os pesos e as regras de casamento de nomes —
 | **Servidor do seu OpenCode** (`/api/model`) | A lista real de modelos conectados, preço em faixas, limites de contexto/saída, capacidades | Não (local) |
 | [Artificial Analysis](https://artificialanalysis.ai) | Índice de inteligência, velocidade (tokens/s), TTFT | Sim — chave gratuita, 100 requisições/dia (o painel usa 5/dia) |
 | [Leaderboard LMArena](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) (via servidor de datasets público do Hugging Face) | Preferência humana (Elo) em geral / escrita criativa / código / webdev, score de agente, documentos | Não (token do HF é opcional) |
-| [API pública do OpenRouter](https://openrouter.ai/models) | Preços públicos, contexto anunciado, suporte a ferramentas/visão, aliases `~latest` — usada para enriquecer e *avisar* sobre divergências | Não (chave opcional aumenta limites) |
-| [models.dev](https://models.dev) | Preenche lacunas de preço/contexto/capacidades dos mesmos IDs | Não |
+| [API pública do OpenRouter](https://openrouter.ai/models) | Preços públicos (entrada, saída, cache e faixas de `min_prompt_tokens`), contexto anunciado, suporte a ferramentas/visão, aliases `~latest` — preço complementar quando o catálogo não informa (só pelo mesmo id) e conferência de divergências | Não (chave opcional aumenta limites) |
+| [models.dev](https://models.dev) | Terceira fonte de preço, contexto e capacidades dos mesmos IDs do catálogo — só entra quando catálogo e OpenRouter não têm informação confiável | Não |
 
 - **Cache**: tudo fica em cache local, na pasta de dados do próprio plugin. Cada fonte atualiza **no máximo uma vez por dia** na abertura; **Atualizar dados** força agora. Um snapshot embutido da LMArena (24/12/2026) serve de reserva até a primeira coleta.
 - **Falhas nunca apagam dados bons**: se uma fonte falha, o cache anterior é mantido, e os selos de status / a Ajuda dizem exatamente o que falhou e por quê.
+- **Nada é presumido**: precedência de preço, limites de contexto/saída desconhecidos e confiança da evidência são regras declaradas (ver [`docs/formula.md`](docs/formula.md)); quando a fonte não publica algo, o painel mostra “não informado” em vez de preencher a lacuna.
 - **Créditos**: dados de inteligência e velocidade por [Artificial Analysis](https://artificialanalysis.ai); dados de preferência humana do leaderboard da [LMArena](https://lmarena.ai). Preços do OpenRouter/models.dev podem mudar sem aviso.
 
 ## Instalação
@@ -122,7 +127,7 @@ Desligue em **Configurações › Plugins**, ou remova a entrada da lista `plugi
 ## Desenvolvimento
 
 ```bash
-node tests/run-tests.js   # 39 testes de unidade (classificação, preços, ranking, cache, fontes)
+node tests/run-tests.js   # 55 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, render da interface)
 node tests/smoke.js       # revisão completa sobre o cache local real: todos os perfis × ordenações × cenários
 ```
 

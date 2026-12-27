@@ -9,10 +9,18 @@ A lista principal tem **somente** os modelos do catálogo conectado do OpenCode 
 | Fonte | Para que serve | Endpoint | Frequência / limite |
 | --- | --- | --- | --- |
 | Catálogo do OpenCode | Lista real de modelos conectados, preço em faixas, contexto, saída, capacidades, variantes | Serviço `Server.RequestAsync("GET", "/api/model")` (servidor local); se indisponível, `Models.List()`; se ainda vazio, captura embutida de 26/12/2026 | 1 requisição local por atualização |
-| OpenRouter API | Preços públicos, contexto anunciado, capacidade de ferramentas/visão, aliases de modelos `~...-latest`; usado para conferir divergências | `https://openrouter.ai/api/v1/models` | 1 requisição; funciona sem chave (a chave melhora o limite) |
-| models.dev | Preencher lacunas de preço, contexto e capacidades dos mesmos IDs do catálogo | `https://models.dev/api.json` (baixado e filtrado para os IDs necessários antes de guardar) | 1 requisição (~7,5 MB) |
+| OpenRouter API | Preços públicos (entrada, saída, cache e faixas de `min_prompt_tokens`), contexto anunciado, capacidade de ferramentas/visão, aliases de modelos `~...-latest`; preço complementar quando o catálogo não informa (sempre pelo mesmo id) e conferência de divergências | `https://openrouter.ai/api/v1/models` | 1 requisição; funciona sem chave (a chave melhora o limite) |
+| models.dev | Terceira fonte de preço, contexto e capacidades dos mesmos IDs do catálogo — só entra quando catálogo e OpenRouter não têm informação confiável (entrada **e** saída) | `https://models.dev/api.json` (baixado e filtrado para os IDs necessários antes de guardar) | 1 requisição (~7,5 MB) |
 | Artificial Analysis | Índice de inteligência, índices de código/agente (hoje nulos), velocidade média de saída e TTFT | `https://artificialanalysis.ai/api/v2/language/models/free?page=N` (5 páginas de 200), cabeçalho `x-api-key` | 5 requisições; limite gratuito de 100/dia por chave. Crédito obrigatório: Artificial Analysis (https://artificialanalysis.ai) |
 | LMArena | Preferência humana por categoria (geral, escrita criativa, código, webdev, agente, documentos) | `https://datasets-server.huggingface.co/filter?dataset=lmarena-ai/leaderboard-dataset&config=...&split=latest&where=...` (19 páginas de 100) | 19 requisições; token do Hugging Face é opcional; retry com espera em HTTP 429 |
+
+## Como as fontes são combinadas
+
+- **Precedência de preço** (sempre para o **mesmo id**, nunca por semelhança de nome): catálogo do OpenCode → OpenRouter → models.dev. O models.dev só entra quando os dois anteriores não têm preço confiável, e só se tiver **entrada e saída** — preço ausente continua “não informado”, nunca vira US$ 0. O detalhe mostra a origem e o painel avisa quando as fontes divergem.
+- **Preço zero real** (todas as faixas em 0), **preço desconhecido** e **preço variável de roteador** são coisas distintas na classificação e nos selos.
+- **Limites (contexto/saída)**: vale o catálogo do OpenCode; se ele não informar, valem OpenRouter e models.dev, com a fonte indicada. Quando nenhuma fonte informa, o painel marca “limites desconhecidos” em vez de presumir compatibilidade.
+- **Benchmarks e confiança**: a LMArena publica amostra (votos/sessões) por linha e é a única fonte que sustenta um nível de confiança; a Artificial Analysis não publica amostra por modelo, por isso aparece como “não informada”. As regras estão em [`formula.md`](formula.md) (seções 5 e 6) e são heurística declarada, não estatística formal.
+- Nenhuma fonte externa adiciona modelos ao painel: a lista é sempre a do catálogo conectado.
 
 ## Atualização e cache
 

@@ -16,6 +16,10 @@ const aa = require(path.join(root, "core", "aa.js"));
 const lm = require(path.join(root, "core", "lmarena.js"));
 const sources = require(path.join(root, "core", "sources.js"));
 const catalog = require(path.join(root, "core", "catalog.js"));
+const limits = require(path.join(root, "core", "limits.js"));
+const evidence = require(path.join(root, "core", "evidence.js"));
+const i18n = require(path.join(root, "core", "i18n.js"));
+const uiMod = require(path.join(root, "ui.js"));
 
 const aliases = require(path.join(root, "manual", "aliases.js"));
 const planConfig = require(path.join(root, "manual", "planConfig.js"));
@@ -514,6 +518,447 @@ test("percentis: funções básicas", () => {
   near(util.percentileOf(9, [1, 3, 5, 7, 9]), 100, 1e-9);
   near(util.percentileFromRank(1, 11), 100, 1e-9);
   near(util.percentileFromRank(6, 11), 50, 1e-9);
+});
+
+// ---------------------------------------------------------------------------
+// 6b. Limites do cenário (viabilidade) e confiança da evidência
+// ---------------------------------------------------------------------------
+
+test("limites: entrada + saída precisa caber na janela de contexto", () => {
+  const m = { limit: { context: 100000, output: 10000 } };
+  eq(limits.fitStatus(m, 10000, 1000).status, "ok");
+  // 95000 de 100000 = menos de 20% de folga
+  eq(limits.fitStatus(m, 90000, 5000).status, "limited");
+  assert(limits.fitStatus(m, 90000, 5000).reasons.includes("tightContext"), "motivo deveria ser folga curta de contexto");
+  // entrada sozinha cabe, mas entrada + saída não
+  const f = limits.fitStatus(m, 95000, 10000);
+  eq(f.status, "infeasible");
+  assert(f.reasons.includes("context"), "motivo deveria ser de contexto");
+  eq(f.need.total, 105000);
+});
+
+test("limites: saída acima do limite máximo de saída é inviável", () => {
+  const m = { limit: { context: 200000, output: 8000 } };
+  const f = limits.fitStatus(m, 1000, 20000);
+  eq(f.status, "infeasible");
+  assert(f.reasons.includes("output"), "motivo deveria ser de saída");
+  assert(!f.reasons.includes("context"), "contexto não estava estourado");
+  // folga curta na saída também conta como "limitado"
+  eq(limits.fitStatus(m, 1000, 7500).status, "limited");
+});
+
+test("limites: limite desconhecido vira 'unknown' e NUNCA é tratado como compatível", () => {
+  const both = limits.fitStatus({ limit: {} }, 1000, 100);
+  eq(both.status, "unknown");
+  eq(both.reasons, ["unknownContext", "unknownOutput"]);
+  const onlyCtx = limits.fitStatus({ limit: { context: null, output: 10000 } }, 1000, 100);
+  eq(onlyCtx.status, "unknown");
+  eq(onlyCtx.reasons, ["unknownContext"]);
+  // desconhecido não exclui o modelo das recomendações
+  assert(!limits.excludesFromRanking(both), "desconhecido não pode excluir");
+  assert(!limits.excludesFromRanking(null), "sem fit não exclui");
+  assert(limits.excludesFromRanking({ status: "infeasible" }), "inviável exclui");
+
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: Date.now(),
+      source: "server",
+      directory: null,
+      // Beta Dois não tem registro no OpenRouter nem no models.dev: sem nenhuma fonte informando
+      models: [rawModel("openrouter", "beta/beta-dois", "Beta Dois", TIERS_GPT, {})],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: Date.now() });
+  const ev = rank.evaluate(view.models, { profileId: "geral", input: 20000, output: 4000, fx: 5.45 });
+  const e = ev.byKey.get("openrouter/beta/beta-dois");
+  eq(e.fit.status, "unknown");
+  assert(!e.excluded, "limites desconhecidos não excluem do ranking");
+  assert(e.recommended != null, "modelo com nota continua recomendável");
+  assert(rank.efficientFrontier(view.models, ev).some((p) => p.key === "openrouter/beta/beta-dois"), "fica na fronteira por não ser inviável");
+});
+
+test("limites: modelo inviável sai da recomendação e da fronteira, mas continua na lista", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  // Alpha Um tem 400000 de contexto: 450000 + 60000 não cabe
+  const ev = rank.evaluate(view.models, { profileId: "geral", input: 450000, output: 60000, fx: 5.45 });
+  const m = view.byKey.get("openrouter/acme/alpha-um");
+  const e = ev.byKey.get(m.key);
+  eq(e.fit.status, "infeasible");
+  assert(e.excluded, "inviável deveria ser excluído");
+  eq(e.recommended, null);
+  eq(e.cb, null);
+  assert(e.quality != null, "desempenho continua disponível para a ordenação por desempenho");
+  assert(view.byKey.has(m.key), "continua na listagem");
+  assert(rank.sortModels(view.models, "desempenho", ev).some((x) => x.key === m.key), "continua na ordenação por desempenho");
+  assert(!rank.efficientFrontier(view.models, ev).some((p) => p.key === m.key), "inviável não pode estar na fronteira");
+  assert(/Não cabe no cenário/.test(rank.shortReason(m, e, ev.profile, "Conversão curta")), "motivo curto deveria explicar a inviabilidade");
+});
+
+test("limites: inviável fica fora da fronteira mesmo com nota alta e preço zero", () => {
+  const models = [{ key: "a", name: "A" }, { key: "b", name: "B" }];
+  const byKey = new Map([
+    ["a", { quality: 90, cost: { kind: "free", usd: 0 }, fit: { status: "infeasible" } }],
+    ["b", { quality: 80, cost: { kind: "paid", usd: 1 }, fit: { status: "ok" } }],
+  ]);
+  eq(rank.efficientFrontier(models, { byKey: byKey }).map((p) => p.key), ["b"]);
+  // compatibilidade: registro antigo sem campo "fit" continua na fronteira normalmente
+  const antigo = new Map([
+    ["a", { quality: 90, cost: { kind: "free", usd: 0 } }],
+    ["b", { quality: 80, cost: { kind: "paid", usd: 1 } }],
+  ]);
+  eq(rank.efficientFrontier(models, { byKey: antigo }).map((p) => p.key), ["a"]);
+});
+
+test("evidência: nível segue a amostra publicada e nada é inventado", () => {
+  eq(evidence.levelFromN(5000), "high");
+  eq(evidence.levelFromN(4999), "medium");
+  eq(evidence.levelFromN(1000), "medium");
+  eq(evidence.levelFromN(999), "low");
+  eq(evidence.levelFromN(1), "low");
+  eq(evidence.levelFromN(0), "none");
+  eq(evidence.levelFromN(null), "none");
+  eq(evidence.best([]), null);
+  eq(evidence.best(["low", null, "high"]), "high");
+  eq(evidence.best(["low", "none"]), "low");
+});
+
+test("evidência: medição com mais de 365 dias cai um nível", () => {
+  const now = Date.parse("2026-12-26T00:00:00Z");
+  const fresh = evidence.fromSample(6000, "2026-11-01", now);
+  eq(fresh.level, "high");
+  assert(!fresh.aged);
+  const old = evidence.fromSample(6000, "2024-01-01", now);
+  eq(old.level, "medium");
+  assert(old.aged, "deveria marcar a medição como antiga");
+  const oldLow = evidence.fromSample(500, "2024-01-01", now);
+  eq(oldLow.level, "none");
+  eq(evidence.withoutSample(now).level, "none");
+  eq(evidence.fromSample(null, "2026-11-01", now).level, "none");
+});
+
+test("evidência: a visão mostra a amostra real da LMArena e a AA como 'não informada'", () => {
+  const now = Date.parse("2026-12-26T00:00:00Z");
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: now });
+  const a = view.byKey.get("openrouter/acme/alpha-um");
+  const ev = a.bench.evidence;
+  assert(ev && ev.heuristic, "a confiança é declarada como heurística");
+  eq(ev.lm.n, 1000);
+  eq(ev.lm.level, "medium");
+  eq(ev.lm.metric, "elo");
+  eq(ev.aa.level, "none");
+  eq(ev.overall, "medium");
+  // métricas de fontes diferentes continuam distintas
+  eq(a.bench.lm.hits.overall.metric, "elo");
+  eq(a.bench.lm.hits.agent.metric, "score");
+  eq(a.bench.lm.hits.agent.evidence.level, "high"); // 5000 sessões
+  // grátis: amostra pequena da LMArena, sem AA
+  const g = view.byKey.get("openrouter/gratis/modelo-gratis:free");
+  eq(g.bench.evidence.lm.n, 50);
+  eq(g.bench.evidence.lm.level, "low");
+  eq(g.bench.evidence.aa, null);
+  eq(g.bench.evidence.overall, "low");
+  // sem benchmark correspondente: nada é inventado
+  const s = view.byKey.get("openrouter/acme/sem-benchmark");
+  eq(s.bench.evidence.overall, null);
+});
+
+// ---------------------------------------------------------------------------
+// 6c. Precedência de preço, faixas e cache
+// ---------------------------------------------------------------------------
+
+test("preço: catálogo do OpenCode prevalece sobre OpenRouter e models.dev", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  const a = view.byKey.get("openrouter/acme/alpha-um");
+  eq(a.priceSource, "catálogo do OpenCode");
+  assert(!a.priceFallback, "preço do catálogo não é fallback");
+  eq(a.tiers[0].input, 8);
+});
+
+test("preço: OpenRouter entra só quando o catálogo não informa; models.dev é a última fonte", () => {
+  const now = Date.now();
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: now,
+      source: "server",
+      directory: null,
+      models: [
+        rawModel("openrouter", "acme/alpha-um", "Alpha Um", null, { context: 400000, output: 128000 }),
+        rawModel("openrouter", "beta/beta-dois", "Beta Dois", null, { context: 128000, output: 16000 }),
+        rawModel("openrouter", "gama/gamma-tres", "Gama Três", null, { context: 100000, output: 8000 }),
+      ],
+    },
+    modelsdev: {
+      fetchedAt: now,
+      byKey: {
+        // o OpenRouter também tem preço para este id → OpenRouter vence o models.dev
+        "openrouter/acme/alpha-um": { ctx: 400000, out: 128000, costIn: 20, costOut: 90 },
+        // models.dev incompleto (sem saída) → ignorado, não vira preço zero
+        "openrouter/beta/beta-dois": { ctx: 128000, out: 16000, costIn: 9, costOut: null },
+        // última fonte quando as outras não têm nada
+        "openrouter/gama/gamma-tres": { ctx: 100000, out: 8000, costIn: 5, costOut: 15 },
+      },
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+
+  const a = view.byKey.get("openrouter/acme/alpha-um");
+  eq(a.priceSource, "OpenRouter");
+  assert(a.priceFallback, "preço vindo do OpenRouter é fallback");
+  near(a.tiers[0].input, 8.5, 1e-9);
+  assert(
+    a.warnings.some((w) => /Divergência de preço entre fontes/.test(w)),
+    "deveria avisar a divergência OpenRouter × models.dev do mesmo id"
+  );
+
+  const b = view.byKey.get("openrouter/beta/beta-dois");
+  eq(b.priceSource, null);
+  eq(b.tiers.length, 0);
+  eq(b.className, "paid", "preço desconhecido não é gratuito");
+  assert(b.warnings.some((w) => /não informado|not informed/i.test(w)), "deveria avisar que o preço não foi informado");
+
+  const g = view.byKey.get("openrouter/gama/gamma-tres");
+  eq(g.priceSource, "models.dev");
+  assert(g.priceFallback, "models.dev é fallback");
+  eq(g.tiers[0].input, 5);
+  eq(g.tiers[0].output, 15);
+});
+
+test("preço: cache antigo sem campos novos continua funcionando", () => {
+  const now = Date.now();
+  const cache = {
+    schema: 1,
+    savedAt: now,
+    catalog: {
+      fetchedAt: now,
+      source: "server",
+      directory: null,
+      models: [rawModel("openrouter", "acme/alpha-um", "Alpha Um", TIERS_GPT, { context: 400000, output: 128000 })],
+    },
+    openrouter: {
+      fetchedAt: now,
+      byId: { "acme/alpha-um": { name: "Acme: Alpha Um", prompt: 0.0000085, completion: 0.00004, ctx: 1000000, overrides: [], alias: null } },
+    },
+    modelsdev: { fetchedAt: now, byKey: { "openrouter/acme/alpha-um": { ctx: 400000, costIn: 8, costOut: 40 } } },
+    aa: null,
+    lmarena: null,
+    meta: {},
+  };
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  eq(view.models.length, 1);
+  const m = view.byKey.get("openrouter/acme/alpha-um");
+  eq(m.priceSource, "catálogo do OpenCode");
+  eq(m.limit.context, 400000);
+  eq(m.limit.output, 128000);
+  assert(m.bench.evidence && m.bench.evidence.heuristic === true, "a confiança é sempre declarada como heurística");
+  if (!m.bench.lm && !m.bench.aa) eq(m.bench.evidence.overall, null);
+  const ev = rank.evaluate(view.models, { profileId: "geral", input: 20000, output: 4000, fx: 5.45 });
+  const e = ev.byKey.get(m.key);
+  eq(e.fit.status, "ok");
+  assert(!e.excluded, "cache antigo continua avaliando o encaixe sem excluir nada");
+});
+
+test("faixas: o limiar é de ENTRADA e faixa de tipo desconhecido nunca é aplicada", () => {
+  const t = pricing.normalizeTiers([
+    { input: 10, output: 20 },
+    { tier: { type: "context", size: 100000 }, input: 12, output: 24 },
+    { tier: { type: "tipo-estranho", size: 5000 }, input: 99, output: 99 },
+  ]);
+  eq(t.length, 3);
+  assert(t.every((x) => x.thresholdKnown !== false || x.tierType === "tipo-estranho"));
+  const desconhecida = t.find((x) => x.tierType === "tipo-estranho");
+  eq(desconhecida.thresholdKnown, false);
+  eq(pricing.tierFor(t, 1000).input, 10);
+  eq(pricing.tierFor(t, 200000).input, 12);
+  eq(pricing.tierFor(t, 1000000).input, 12, "a faixa de tipo desconhecido não pode vencer nem com muitos tokens");
+});
+
+test("faixas: preços do OpenRouter viram faixas com limiar de prompt e preço de cache", () => {
+  const t = pricing.tiersFromOpenRouter({
+    prompt: 0.000001,
+    completion: 0.000002,
+    cacheRead: 0.0000002,
+    cacheWrite: 0.0000004,
+    overrides: [[200000, 0.000002, 0.000004]],
+  });
+  eq(t.length, 2);
+  eq(t[0].from, 0);
+  near(t[0].input, 1, 1e-9);
+  near(t[0].cacheRead, 0.2, 1e-9);
+  near(t[0].cacheWrite, 0.4, 1e-9);
+  eq(t[1].from, 200000);
+  near(t[1].input, 2, 1e-9);
+  eq(t[1].thresholdKnown, true);
+  near(pricing.tierFor(t, 100000).input, 1, 1e-9);
+  near(pricing.tierFor(t, 300000).input, 2, 1e-9);
+  // preço variável de roteador (prompt negativo) não gera faixa
+  eq(pricing.tiersFromOpenRouter({ prompt: -1, completion: -1 }), []);
+  eq(pricing.tiersFromOpenRouter(null), []);
+});
+
+test("cache: melhor caso de leitura de cache é opcional e tem premissa explícita", () => {
+  const comCache = { className: "paid", router: false, tiers: pricing.normalizeTiers(TIERS_GPT) };
+  near(pricing.costWithFullCache(comCache, 100000, 0), 0.04, 1e-9);
+  const semCache = { className: "paid", router: false, tiers: pricing.normalizeTiers([{ input: 1, output: 4 }]) };
+  eq(pricing.costWithFullCache(semCache, 1000000, 100000), null, "sem preço de cache publicado não há estimativa");
+  const gratis = { className: "free", router: false, tiers: pricing.normalizeTiers([{ input: 0, output: 0, cache: { read: 0, write: 0 } }]) };
+  eq(pricing.costWithFullCache(gratis, 100000, 10000), null, "gratuito não precisa de linha de cache");
+});
+
+// ---------------------------------------------------------------------------
+// 6d. Render da interface (sem desktop): lista, detalhe, comparação e ajuda
+// ---------------------------------------------------------------------------
+
+/** Interface falsa: qualquer chamada vira um nó, validando os textos exibidos. */
+function fakeUi() {
+  return new Proxy(
+    {},
+    {
+      get(target, prop) {
+        if (typeof prop !== "string") return undefined;
+        return function () {
+          const a = arguments[0];
+          if (prop === "text" && typeof a !== "string") throw new Error("ui.text recebeu " + typeof a + " (" + String(a) + ")");
+          if (prop === "badge" && (!a || typeof a.text !== "string")) throw new Error("ui.badge sem texto de selo");
+          if (prop === "button" && a && a.text != null && typeof a.text !== "string") throw new Error("ui.button com texto inválido");
+          // lista virtual: materializa as linhas para testar os cartões
+          if (prop === "virtualList" && a && typeof a.renderRow === "function") {
+            const rows = [];
+            for (let i = 0; i < (Number(a.count) || 0); i++) rows.push(a.renderRow(i));
+            return { type: prop, props: a, children: rows };
+          }
+          return { type: prop, props: a, children: arguments[1] };
+        };
+      },
+    }
+  );
+}
+
+function renderEnv(view, screen, over) {
+  over = over || {};
+  const prefs = Object.assign(
+    {
+      tab: "todos",
+      profile: "geral",
+      sort: "recomendado",
+      scenario: "codigo",
+      tokensIn: 400000,
+      tokensOut: 80000,
+      fx: 5.45,
+      lang: "auto",
+      fav: [],
+      cmp: [],
+      filters: { provider: "all", minContext: 0, tools: false, vision: false },
+    },
+    over.prefs || {}
+  );
+  const state = Object.assign(
+    {
+      screen: screen,
+      detailKey: null,
+      detailVariant: null,
+      loading: false,
+      refreshing: false,
+      progress: null,
+      report: null,
+      hasKey: { aa: true, hf: true, or: true },
+      ui: { filtersOpen: true, criteriaOpen: true },
+    },
+    over.state || {}
+  );
+  const noOp = () => undefined;
+  return {
+    ui: fakeUi(),
+    state: state,
+    prefs: prefs,
+    changed: { Version: () => "1" },
+    searchEditor: { Version: () => "1", Text: () => "" },
+    prefsVersion: () => "1",
+    getView: () => view,
+    actions: new Proxy({}, { get: () => noOp }),
+    strings: over.strings || i18n.PT,
+    lang: () => (over.strings === i18n.EN ? "en" : "pt"),
+    now: () => Date.now(),
+  };
+}
+
+/** Coleta todos os textos de uma árvore de nós. */
+function collectTexts(node, out) {
+  out = out || [];
+  if (node == null) return out;
+  if (Array.isArray(node)) {
+    for (const n of node) collectTexts(n, out);
+    return out;
+  }
+  if (typeof node === "string") {
+    out.push(node);
+    return out;
+  }
+  if (typeof node === "object") {
+    if (node.props && typeof node.props === "object" && typeof node.props.text === "string") out.push(node.props.text);
+    if (node.type === "text" && typeof node.props === "string") out.push(node.props);
+    collectTexts(node.children, out);
+  }
+  return out;
+}
+
+function renderTexts(screen, view, over) {
+  const S = (over && over.strings) || i18n.PT;
+  const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, screen, over));
+  const texts = collectTexts(tree);
+  const erro = texts.indexOf(S.errors.panel);
+  if (erro >= 0) throw new Error("render de " + screen + " caiu no erro: " + (texts[erro + 1] || ""));
+  assert(texts.length > 0, "render de " + screen + " não produziu texto");
+  return texts;
+}
+
+test("interface: lista, detalhe, comparação e ajuda renderizam nos dois idiomas", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const over = { strings: S };
+    const list = renderTexts("lista", view, over);
+    // cenário padrão 400000/80000 não cabe em Alpha Um (400000 de contexto)
+    assert(list.some((t) => t === S.fit.infeasible), "a lista deveria marcar o modelo inviável");
+    assert(list.some((t) => t.indexOf(S.criteria.fit.split("{")[0]) === 0 || t.includes(S.criteria.fit.split("{")[0])), "os critérios deveriam citar os limites do cenário");
+    assert(list.some((t) => t.includes(S.criteria.evidence.slice(0, 20))), "os critérios deveriam citar a confiança da evidência");
+
+    const detail = renderTexts("detalhe", view, Object.assign({ state: { detailKey: "openrouter/acme/alpha-um" } }, over));
+    assert(detail.some((t) => t.includes(S.detail.fitLine.split("{")[0])), "o detalhe deveria mostrar o encaixe no cenário");
+    assert(detail.some((t) => t.includes(S.evidence.summary.split("{")[0])), "o detalhe deveria mostrar a confiança da evidência");
+    assert(detail.some((t) => t.includes(S.evidence.heuristic.slice(0, 30))), "o detalhe deveria explicar a heurística");
+
+    const cmp = renderTexts(
+      "comparar",
+      view,
+      Object.assign({ prefs: { cmp: ["openrouter/acme/alpha-um", "openrouter/gratis/modelo-gratis:free"] } }, over)
+    );
+    assert(cmp.some((t) => t === S.compare.rows.fit || t === S.compare.rows.evidence), "a comparação deveria ter linhas de encaixe e de evidência");
+
+    renderTexts("ajuda", view, over);
+    const list2 = renderTexts("lista", view, Object.assign({ prefs: { sort: "custo", tab: "gratuitos", scenario: "conversa", tokensIn: 1000, tokensOut: 200 } }, over));
+    assert(list2.length > 0, "lista com outra ordenação deveria renderizar");
+  }
+});
+
+test("interface: limites desconhecidos aparecem como 'LIMITES ?' na lista", () => {
+  const now = Date.now();
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: now,
+      source: "server",
+      directory: null,
+      models: [rawModel("openrouter", "beta/beta-dois", "Beta Dois", TIERS_GPT, {})],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const texts = renderTexts("lista", view, { strings: S });
+    assert(texts.some((t) => t === S.fit.unknown), "a lista deveria marcar limites desconhecidos");
+    const detail = renderTexts("detalhe", view, { strings: S, state: { detailKey: "openrouter/beta/beta-dois" } });
+    assert(
+      detail.some((t) => t.includes(S.fit.unknownCtx)),
+      "o detalhe deveria dizer que a compatibilidade não foi presumida"
+    );
+  }
 });
 
 // ---------------------------------------------------------------------------

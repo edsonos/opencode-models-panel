@@ -51,20 +51,70 @@ Cenários padrão (tokens de entrada / saída, ajustáveis):
 
 - Preço em US$ por 1 milhão de tokens; a faixa de contexto é escolhida pelo **total de tokens de entrada** (ex.: acima de 272 mil tokens vale a 2ª faixa).
 - `custo = entrada/1.000.000 × preço_entrada + saída/1.000.000 × preço_saída`.
-- **Gratuito**: US$ 0 (sujeito a limites/quota do provedor). **Assinatura/plano**: “consome limite do plano”. **Roteador**: “preço variável” (o roteador escolhe o modelo em cada chamada).
+- **Gratuito**: US$ 0 (sujeito a limites/quota do provedor). **Assinatura/plano**: “consome limite do plano”. **Roteador**: “preço variável” (o roteador escolhe o modelo em cada chamada). **Preço desconhecido**: “Preço: não informado” — nunca vira US$ 0.
 - Conversão para reais: `R$ = US$ × cotação manual` (padrão R$ 5,45; ajustável no painel; não é fonte automática).
 
-## 5. Economia, recomendação e custo-benefício
+### 4.1 Precedência de preço
+
+Para o **mesmo id** do modelo (nunca por semelhança de nome):
+
+1. **Catálogo do OpenCode** — o preço que você realmente paga no app;
+2. **OpenRouter** — preço público do mesmo id, só quando o catálogo não informa;
+3. **models.dev** — última fonte, só quando catálogo e OpenRouter não têm os **dois** preços (entrada **e** saída).
+
+O detalhe mostra a **origem** de cada preço e os cartões marcam “via …” quando o preço veio de fonte complementar. Quando duas fontes do mesmo id discordam em mais de 2% (e mais de US$ 0,0005 por 1M), o painel avisa a divergência em vez de escolher em silêncio. Preço **zero real**, preço **desconhecido** e preço **variável de roteador** continuam sendo coisas diferentes.
+
+### 4.2 Faixas de preço (tiers)
+
+O limiar da faixa é a quantidade de **entrada** da chamada:
+
+- no catálogo do OpenCode o campo é `tier: { type: "context", size }` (vem do models.dev, cujo `when.context` é avaliado contra o tamanho de entrada);
+- no OpenRouter é `pricing.overrides[].min_prompt_tokens` (explicitamente de prompt).
+
+Uma faixa com **tipo desconhecido** (`tier.type` diferente de `context`) nunca é aplicada: o painel marca `thresholdKnown = false` e usa a faixa base, sem inventar o significado do limiar.
+
+### 4.3 Cache (leitura/escrita)
+
+As estimativas de custo **não incluem** leitura/escrita de cache por padrão: isso depende do estado do cache em cada chamada. Quando existe preço de cache, o painel mostra o **melhor caso possível** — todo o prompt vindo do cache — e diz a premissa na tela de detalhes. Escrita de cache não é estimada.
+
+## 5. Encaixe do cenário (limites do modelo)
+
+Cada modelo é avaliado contra os limites informados (catálogo → OpenRouter → models.dev) usando a **entrada + saída do cenário ativo**:
+
+| Situação | Regra | Efeito |
+| --- | --- | --- |
+| **Inviável** | `entrada + saída > janela de contexto`, **ou** `saída > limite de saída máxima` | Sai da recomendação e da fronteira eficiente **daquele cenário**; continua na listagem, nas outras ordenações e nos detalhes |
+| **Limitado** | cabe, mas sobra menos de 20% da janela ou da saída máxima (folga curta) | Continua elegível; o selo e o motivo avisam |
+| **Limites desconhecidos** | algum dos limites não é informado por nenhuma fonte | O painel diz que **não sabe** — a compatibilidade nunca é presumida; o modelo continua nas recomendações |
+| **Viável** | cabe com folga de 20% ou mais | Normal |
+
+- O encaixe é **recalculado** sempre que você muda os tokens manualmente ou troca o cenário.
+- Um limite desconhecido **nunca** é tratado como compatível (status “LIMITES ?”) nem como inviável: ele só vira aviso.
+- Os limites vêm do catálogo do OpenCode; se ele não informar, valem os do OpenRouter e depois do models.dev, com a fonte indicada no detalhe.
+
+## 6. Confiança da evidência (heurística)
+
+**Isto é uma heurística transparente, não estatística formal.** O painel usa só o que a fonte publica e nunca inventa amostra, intervalo de confiança ou precisão.
+
+- **Amostra** = número de votos/sessões publicado (LMArena: `vote_count` / `session_count`).
+- **Tamanho**: `n ≥ 5.000` = alta · `1.000 ≤ n < 5.000` = moderada · `1 ≤ n < 1.000` = baixa · sem amostra publicada = **não informada**.
+- **Atualidade**: medição com mais de 365 dias cai **um** nível (nunca sobe).
+- **Artificial Analysis** não publica amostra por modelo: nível “não informada”, com a data da coleta e a versão do índice como contexto.
+- **Confiança geral do modelo** = melhor nível entre as fontes que publicam amostra.
+- Métricas de fontes diferentes **não são equivalentes**: Elo e score da LMArena medem preferência humana em comparações aos pares; o índice da AA é um composto próprio. Os percentis são calculados dentro de cada base, nunca entre bases. A confiança **não altera** os pesos do ranking.
+
+## 7. Economia, recomendação e custo-benefício
 
 - **Economia**: gratuito = 100; assinatura = 65; roteador = 50; pago = `100 × mediana ÷ (mediana + custo)`, onde a mediana é a dos modelos pagos no cenário escolhido. Sem preço = 20.
 - **Recomendado** = `0,80 × qualidade do perfil + 0,20 × economia` (no perfil Tarefa rápida e barata: `0,50 × qualidade + 0,50 × economia`).
 - **Custo-benefício** = `qualidade ÷ (1 + custo ÷ mediana)` para pagos; gratuito e assinatura não são penalizados (`fator = 0` e `0,35`). Roteador usa fator 1. Sem benchmark fica de fora.
+- Modelos **inviáveis no cenário** ficam com recomendação e custo-benefício nulos, mas mantêm a nota de desempenho (a ordenação por **Desempenho** continua válida para eles).
 
-## 6. Fronteira eficiente
+## 8. Fronteira eficiente
 
-Entre os modelos filtrados com nota e custo numérico (gratuito = US$ 0, pago = custo no cenário), a fronteira eficiente reúne os que **ninguém supera ao mesmo tempo em custo menor ou igual e qualidade maior ou igual** (com pelo menos uma desigualdade). Empates exatos ficam ambos. Planos e roteadores ficam de fora por não terem custo numérico.
+Entre os modelos filtrados com nota e custo numérico (gratuito = US$ 0, pago = custo no cenário), a fronteira eficiente reúne os que **ninguém supera ao mesmo tempo em custo menor ou igual e qualidade maior ou igual** (com pelo menos uma desigualdade). Empates exatos ficam ambos. Planos e roteadores ficam de fora por não terem custo numérico, e modelos **inviáveis no cenário atual** também ficam de fora.
 
-## 7. Ordenações
+## 9. Ordenações
 
 | Ordenação | Critério |
 | --- | --- |
@@ -75,9 +125,9 @@ Entre os modelos filtrados com nota e custo numérico (gratuito = US$ 0, pago = 
 | Contexto | maior janela de contexto |
 | Velocidade | maior `mean_output_tokens_per_second` da AA; sem dado vai para o fim |
 
-Nas ordenações por qualidade (Recomendado, Desempenho, Custo-benefício), modelos **Sem benchmark** vão para o fim, em ordem alfabética.
+Nas ordenações por qualidade (Recomendado, Desempenho, Custo-benefício), modelos **Sem benchmark** vão para o fim, em ordem alfabética. Modelos inviáveis continuam aparecendo em todas as ordenações (o selo **INVIÁVEL** explica o motivo).
 
-## 8. Correspondência de nomes (aliases)
+## 10. Correspondência de nomes (aliases)
 
 O nome do catálogo conectado é comparado com as bases nesta ordem:
 
@@ -88,8 +138,11 @@ O nome do catálogo conectado é comparado com as bases nesta ordem:
 
 Não há correspondência aproximada automática: gerações diferentes, snapshots diferentes e modos “Pro” não são unidos. Se nenhuma etapa casar, o modelo fica **Sem benchmark**.
 
-## 9. Limitações conhecidas
+## 11. Limitações conhecidas
 
 - A AA mede velocidade por conta própria; o painel apenas exibe a média dela.
 - A LMArena mede preferência humana (Elo) e tarefas de agente (score); não é prova objetiva.
-- Preço e contexto exibidos são os do catálogo do OpenCode; divergências do OpenRouter viram aviso.
+- Preço e contexto exibidos são os do catálogo do OpenCode; divergências das demais fontes do mesmo id viram aviso.
+- A confiança da evidência é heurística (seção 6) e **não** muda os pesos de nada.
+- Preço de cache só entra como melhor caso (seção 4.3).
+- Limites desconhecidos são informados, não presumidos (seção 5).

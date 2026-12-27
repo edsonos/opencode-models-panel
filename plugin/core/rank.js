@@ -5,6 +5,7 @@
 
 const { percentileOf, percentileFromRank, median } = require("./util.js");
 const { costWithBrl } = require("./pricing.js");
+const { fitStatus, excludesFromRanking } = require("./limits.js");
 const fmt = require("./format.js");
 const { PT, fill } = require("./i18n.js");
 
@@ -160,7 +161,11 @@ function compareCost(a, b) {
 }
 
 /**
- * Calcula, para cada modelo, custo no cenário, economia, qualidade, custo-benefício e recomendação.
+ * Calcula, para cada modelo, custo no cenário, encaixe nos limites, economia,
+ * qualidade, custo-benefício e recomendação.
+ * Modelos INVIÁVEIS no cenário (não cabem em contexto ou saída máxima) ficam com
+ * recomendação e custo-benefício nulos e saem da fronteira eficiente, mas continuam
+ * na listagem, na ordenação por desempenho/custo e nos detalhes.
  * @returns {{byKey: Map, ref: number|null, profile: object}}
  */
 function evaluate(models, opts) {
@@ -177,6 +182,8 @@ function evaluate(models, opts) {
   const byKey = new Map();
   for (const m of models) {
     const cost = costs.get(m.key);
+    const fit = fitStatus(m, opts.input, opts.output);
+    const excluded = excludesFromRanking(fit);
     const quality = profileQuality(m.dims, profile);
     let economy;
     if (cost.kind === "free") economy = 100;
@@ -186,13 +193,13 @@ function evaluate(models, opts) {
     else economy = 20;
 
     let recommended = null;
-    if (quality != null) {
+    if (quality != null && !excluded) {
       recommended = profile.id === "rapida" ? 0.5 * quality + 0.5 * economy : 0.8 * quality + 0.2 * economy;
     }
 
     let cb = null;
     let cbFactor = null;
-    if (quality != null) {
+    if (quality != null && !excluded) {
       if (cost.kind === "free") cbFactor = 0;
       else if (cost.kind === "plan") cbFactor = 0.35;
       else if (cost.kind === "router") cbFactor = 1;
@@ -203,6 +210,8 @@ function evaluate(models, opts) {
 
     byKey.set(m.key, {
       cost: cost,
+      fit: fit,
+      excluded: excluded,
       economy: economy,
       quality: quality,
       recommended: recommended,
@@ -279,6 +288,7 @@ function efficientFrontier(models, evaluation) {
   for (const m of models) {
     const e = evaluation.byKey.get(m.key);
     if (!e || e.quality == null) continue;
+    if (e.fit && e.fit.status === "infeasible") continue;
     const c = e.cost;
     if (c.kind === "free") pts.push({ key: m.key, name: m.name, cost: 0, quality: e.quality });
     else if (c.kind === "paid" && c.usd != null) pts.push({ key: m.key, name: m.name, cost: c.usd, quality: e.quality });
@@ -303,6 +313,7 @@ function efficientFrontier(models, evaluation) {
 function shortReason(model, e, profile, scenarioLabel, S) {
   const R = (S && S.reason) || PT.reason;
   if (!e) return "";
+  if (e.fit && e.fit.status === "infeasible") return fill(R.infeasible, { sc: scenarioLabel || "" });
   if (e.quality == null) return R.none;
   const q = Math.round(e.quality);
   const c = e.cost;

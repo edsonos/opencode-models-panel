@@ -8,9 +8,10 @@ const { normText, numOrNull, percentileOf, percentileFromRank } = require("./uti
 const { buildCandidates } = require("./normalize.js");
 const { buildAaIndex, matchAa, buildAaDistributions, rowToObject } = require("./aa.js");
 const { LM_CATEGORIES, buildLmStore, matchLm, lmLatestDate } = require("./lmarena.js");
-const { normalizeTiers } = require("./pricing.js");
+const { normalizeTiers, tiersFromOpenRouter } = require("./pricing.js");
 const { buildPlanMatcher, classifyModel } = require("./classify.js");
 const { computeDims } = require("./rank.js");
+const evidence = require("./evidence.js");
 const { PT, fill } = require("./i18n.js");
 
 // Roteadores conhecidos do OpenRouter (preço definido pelo modelo escolhido em tempo real).
@@ -69,13 +70,31 @@ function buildViewModel(opts) {
     const orRec = orMap[id] || null;
     const mdRec = mdMap[key] || null;
 
-    // ---- preço (faixas) ----
-    let tiers = normalizeTiers(raw.cost);
-    let priceSource = tiers.length ? "catálogo do OpenCode" : null;
-    if (!tiers.length && mdRec && (mdRec.costIn != null || mdRec.costOut != null)) {
-      tiers = normalizeTiers({ input: mdRec.costIn == null ? 0 : mdRec.costIn, output: mdRec.costOut == null ? 0 : mdRec.costOut });
+    // ---- preço ----
+    // Precedência: catálogo do OpenCode (o preço que você realmente paga) →
+    // OpenRouter (preço público exato, pelo MESMO id — nunca por nome parecido) →
+    // models.dev (só quando os anteriores não têm informação confiável).
+    const catTiers = normalizeTiers(raw.cost);
+    const orTiers = orRec ? tiersFromOpenRouter(orRec) : [];
+    const mdTiers =
+      mdRec && mdRec.costIn != null && mdRec.costOut != null
+        ? normalizeTiers({ input: mdRec.costIn, output: mdRec.costOut, cache: { read: mdRec.cacheRead, write: mdRec.cacheWrite } })
+        : [];
+    let tiers = [];
+    let priceSource = null;
+    if (catTiers.length) {
+      tiers = catTiers;
+      priceSource = "catálogo do OpenCode";
+    } else if (orTiers.length) {
+      tiers = orTiers;
+      priceSource = "OpenRouter";
+    } else if (mdTiers.length) {
+      tiers = mdTiers;
       priceSource = "models.dev";
     }
+    // Preço zero real (todas as faixas em 0) continua sendo gratuito; ausência de
+    // informação continua sendo "não informado" — os dois nunca se misturam.
+    const priceFallback = !!priceSource && priceSource !== "catálogo do OpenCode";
 
     // ---- roteador ----
     const orPrompt = orRec && orRec.prompt != null ? Number(orRec.prompt) : null;
@@ -134,6 +153,7 @@ function buildViewModel(opts) {
           date: catStore.date,
           metric: catStore.metric,
           label: spec.label,
+          evidence: Object.assign(evidence.fromSample(h.row.n, catStore.date, now), { metric: catStore.metric }),
         };
       }
       lm = { hits: hits, via: lmHit.via };
@@ -172,6 +192,16 @@ function buildViewModel(opts) {
     const dims = computeDims(p);
     const hasQuality = anyQuality(dims);
 
+    // ---- confiança da evidência (heurística; ver docs/formula.md) ----
+    const lmEvidence = pickLmEvidence(lm);
+    const aaEvidence = aa ? evidence.withoutSample(now) : null;
+    const benchEvidence = {
+      lm: lmEvidence,
+      aa: aaEvidence,
+      overall: evidence.best([lmEvidence && lmEvidence.level, aaEvidence && aaEvidence.level]),
+      heuristic: true,
+    };
+
     // ---- avisos ----
     const warnings = [];
     if (cls.className === "free") warnings.push(S.w.freeNote);
@@ -181,8 +211,17 @@ function buildViewModel(opts) {
     if (catCtx != null && orCtx != null && catCtx !== orCtx) {
       warnings.push(fill(S.w.ctxDiff, { a: catCtx, b: orCtx }));
     }
-    const priceDiff = computePriceDiff(tiers, orRec, cls.className);
-    if (priceDiff) warnings.push(fill(S.w.priceDiff, { v: priceDiff }));
+    for (const w of priceDivergenceWarnings(
+      [
+        catTiers.length ? { src: "catálogo do OpenCode", t: catTiers[0] } : null,
+        orTiers.length ? { src: "OpenRouter", t: orTiers[0] } : null,
+        mdTiers.length ? { src: "models.dev", t: mdTiers[0] } : null,
+      ].filter(Boolean),
+      cls.className,
+      S
+    )) {
+      warnings.push(w);
+    }
 
     const base = tiers.length ? tiers[0] : null;
     models.push({
@@ -210,6 +249,7 @@ function buildViewModel(opts) {
       released: raw.released != null ? raw.released : null,
       tiers: tiers,
       priceSource: priceSource,
+      priceFallback: priceFallback,
       basePrice: base ? { input: base.input, output: base.output, multiTier: tiers.length > 1 } : null,
       limit: {
         context: context,
@@ -227,6 +267,7 @@ function buildViewModel(opts) {
         dims: dims,
         hasQuality: hasQuality,
         percentiles: p,
+        evidence: benchEvidence,
       },
       warnings: warnings,
     });
@@ -267,20 +308,57 @@ function buildViewModel(opts) {
   return view;
 }
 
-/** Compara o primeiro preço do catálogo com o preço público do OpenRouter; devolve texto ou null. */
-function computePriceDiff(tiers, orRec, className) {
-  if (className !== "paid" || !tiers || !tiers.length || !orRec) return null;
-  const op = orRec.prompt;
-  const oc = orRec.completion;
-  if (op == null || oc == null || op < 0 || oc < 0) return null;
-  const orIn = op * 1000000;
-  const orOut = oc * 1000000;
-  const t = tiers[0];
-  const different = (a, b) => Math.abs(a - b) > Math.max(0.0005, Math.max(Math.abs(a), Math.abs(b)) * 0.02);
-  if (different(t.input, orIn) || different(t.output, orOut)) {
-    return fmtPriceShort(orIn) + " / " + fmtPriceShort(orOut) + " por 1M";
+/** Evidência de confiança da LMArena usada no nível geral do modelo (prefere a categoria "Geral"). */
+function pickLmEvidence(lm) {
+  if (!lm || !lm.hits) return null;
+  const list = Object.keys(lm.hits)
+    .map((k) => lm.hits[k].evidence)
+    .filter(Boolean);
+  if (!list.length) return null;
+  const ov = lm.hits.overall && lm.hits.overall.evidence;
+  if (ov) return ov;
+  const level = evidence.best(list.map((e) => e.level));
+  return list.find((e) => e.level === level) || list[0];
+}
+
+/** Diferença relevante entre dois preços (> 2% e > US$ 0,0005 por 1M). */
+function priceDiffers(a, b) {
+  return Math.abs(a - b) > Math.max(0.0005, Math.max(Math.abs(a), Math.abs(b)) * 0.02);
+}
+
+function tierDiffers(t, u) {
+  return priceDiffers(t.input, u.input) || priceDiffers(t.output, u.output);
+}
+
+function priceShortPair(t) {
+  return fmtPriceShort(t.input) + " / " + fmtPriceShort(t.output);
+}
+
+/**
+ * Avisos de divergência entre as fontes que têm preço para o MESMO modelo.
+ * Só comparações por id/chave exatos entram aqui (catálogo ↔ OpenRouter ↔ models.dev);
+ * nunca há associação por semelhança de nome.
+ */
+function priceDivergenceWarnings(offers, className, S) {
+  const out = [];
+  if (className !== "paid" || !Array.isArray(offers) || offers.length < 2) return out;
+  const T = S && S.w ? S.w : PT.w;
+  for (let i = 0; i < offers.length; i++) {
+    for (let j = i + 1; j < offers.length; j++) {
+      const a = offers[i];
+      const b = offers[j];
+      if (!tierDiffers(a.t, b.t)) continue;
+      const catOr =
+        (a.src === "catálogo do OpenCode" && b.src === "OpenRouter") || (b.src === "catálogo do OpenCode" && a.src === "OpenRouter");
+      if (catOr) {
+        const other = a.src === "OpenRouter" ? a : b;
+        out.push(fill(T.priceDiff, { v: priceShortPair(other.t) + " por 1M" }));
+      } else {
+        out.push(fill(T.priceDiffAny, { a: a.src, av: priceShortPair(a.t), b: b.src, bv: priceShortPair(b.t) }));
+      }
+    }
   }
-  return null;
+  return out;
 }
 
 function fmtPriceShort(v) {
@@ -295,5 +373,6 @@ module.exports = {
   PROVIDER_LABELS,
   providerLabel,
   buildViewModel,
-  computePriceDiff,
+  priceDivergenceWarnings,
+  pickLmEvidence,
 };
