@@ -1,6 +1,6 @@
 id = "modelos"
 name = "Modelos"
-version = "1.6.0"
+version = "1.6.1"
 contract = "1.22"
 entry = "init.js"
 description = "Consulta e compara os modelos de IA disponíveis no seu OpenCode: preço, contexto, benchmarks e ranking por perfil."

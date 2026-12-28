@@ -2,18 +2,18 @@
 
 **[English](README.md)** | [Português (Brasil)](README.pt-BR.md)
 
-**Current version: 1.6.0** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
+**Current version: 1.6.1** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
 
 A sidebar panel for **OpenCode Desktop** that lets you browse, compare and pick the AI models **you can actually use** — the ones in your own OpenCode connected catalog — enriched with public pricing, context window, capabilities and benchmark data.
 
 ![Models panel in English](docs/screenshots/en-list.png)
 
-![Version](https://img.shields.io/badge/version-1.6.0-8a5cf6)
+![Version](https://img.shields.io/badge/version-1.6.1-8a5cf6)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
-![Tests](https://img.shields.io/badge/tests-67%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-68%20passing-brightgreen)
 ![Contract](https://img.shields.io/badge/GUI%20contract-1.22%2B-8a5cf6)
 
 ## Why
@@ -133,7 +133,7 @@ Turn the plugin off in **Settings › Plugins**, or remove the entry from the `p
 ## Development
 
 ```bash
-node tests/run-tests.js   # 67 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, UI render, i18n defaults)
+node tests/run-tests.js   # 68 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, UI render, i18n defaults)
 node tests/smoke.js       # full review over your real local cache: all profiles × sorts × scenarios
 ```
 

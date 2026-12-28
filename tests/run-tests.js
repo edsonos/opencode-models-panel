@@ -1192,6 +1192,72 @@ test("interface: um cartão por família lista as ofertas e o gratuito mostra li
   );
 });
 
+test("interface: aba de faixa impõe a faixa da oferta ativa (escolha salva de outra faixa é ignorada)", () => {
+  const now = Date.now();
+  const FAM = "glm 5 3";
+  const FREE_KEY = "openrouter/z-ai/glm-5.3:free";
+  const PAID_KEY = "openrouter/z-ai/glm-5.3";
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: now,
+      source: "server",
+      directory: null,
+      models: [
+        rawModel("openrouter", "z-ai/glm-5.3", "GLM 5.3", [{ input: 3, output: 15 }], { context: 200000, output: 32000 }),
+        rawModel("openrouter", "z-ai/glm-5.3:free", "GLM 5.3 (free)", [{ input: 0, output: 0 }], { context: 200000, output: 32000 }),
+        rawModel("opencode", "zai/glm-5.3", "GLM 5.3", [{ input: 0, output: 0 }], { context: 200000, output: 32000 }),
+      ],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  const render = (tab, offerKey, S) => {
+    const uiState = {};
+    if (offerKey) uiState["offer:" + FAM] = offerKey;
+    return renderTexts("lista", view, { strings: S, prefs: { tab: tab }, state: { ui: uiState } });
+  };
+
+  const CTX = fmt.fmtTokens(200000);
+  const OUT = fmt.fmtTokens(32000);
+
+  for (const S of [i18n.PT, i18n.EN]) {
+    const paidLine = fill(S.price.per1m, { in: "US$ 3", out: "US$ 15" });
+
+    // --- "Pagos por uso" com a oferta GRÁTIS salva: o cartão tem que virar pago ---
+    const pagos = render("pagos", FREE_KEY, S);
+    assert(
+      pagos.some((t) => t.startsWith(paidLine) && t.includes(fill(S.card.context, { v: CTX }))),
+      "em 'Pagos por uso' a linha principal deveria ser preço + limites da oferta paga"
+    );
+    assert(pagos.some((t) => t.startsWith(PAID_KEY + "  ·  ")), "o cartão deveria ativar a oferta paga da família");
+    assert(!pagos.some((t) => t.startsWith(S.price.free)), "em 'Pagos por uso' o preço zero do rodapé não deveria aparecer");
+    assert(!pagos.includes(fill(S.card.boxCtx, { v: CTX })), "em 'Pagos por uso' o quadro não deveria virar caixa de limites");
+    assert(!pagos.includes(S.card.offersLabel), "com uma única oferta da faixa não deveria haver seletor de ofertas");
+    assert(!pagos.some((t) => t === "OpenRouter · " + S.card.offerFree), "o pill da oferta grátis não deveria aparecer na aba paga");
+
+    // --- "Pagos por uso" com a oferta PAGA salva: a escolha da faixa continua valendo ---
+    const pagosOk = render("pagos", PAID_KEY, S);
+    assert(pagosOk.some((t) => t.startsWith(paidLine)), "escolha salva da faixa correta deveria continuar ativa");
+
+    // --- "Gratuitos" com a oferta PAGA salva: o cartão tem que virar gratuito ---
+    const gratis = render("gratuitos", PAID_KEY, S);
+    assert(gratis.includes(fill(S.card.boxCtx, { v: CTX })), "em 'Gratuitos' o quadro deveria virar caixa de limites");
+    assert(gratis.includes(fill(S.card.boxOut, { v: OUT })), "em 'Gratuitos' o quadro deveria mostrar a saída máxima");
+    assert(gratis.some((t) => t.startsWith(S.price.free)), "em 'Gratuitos' o preço zero deveria ficar no rodapé do cartão");
+    assert(!gratis.some((t) => t.startsWith(PAID_KEY + "  ·  ")), "a oferta paga salva não deveria vencer a aba gratuita");
+    assert(!gratis.some((t) => t.startsWith(paidLine)), "em 'Gratuitos' a linha de preço paga não deveria aparecer");
+    assert(gratis.includes(S.card.offersLabel), "os pills da faixa deveriam aparecer");
+    assert(gratis.some((t) => t === "OpenRouter · " + S.card.offerFree), "o pill grátis do OpenRouter deveria aparecer");
+    assert(gratis.some((t) => t === "OpenCode · " + S.card.offerFree), "o pill grátis do OpenCode deveria aparecer");
+    assert(!gratis.some((t) => t === "OpenRouter · " + S.card.offerPaid), "o pill pago não deveria aparecer na aba gratuita");
+
+    // --- "Todos" continua valendo a escolha livre (só a aba de faixa restringe) ---
+    const todos = render("todos", FREE_KEY, S);
+    assert(todos.some((t) => t.startsWith(S.price.free)), "em 'Todos' a escolha grátis salva deveria continuar valendo");
+    assert(todos.includes(S.card.offersLabel), "em 'Todos' o seletor deveria listar todas as ofertas");
+    assert(todos.some((t) => t === "OpenRouter · " + S.card.offerPaid), "em 'Todos' o pill pago deveria aparecer");
+  }
+});
+
 test("interface: bloco do cartão em três zonas — valor, desempenho e nota no rodapé", () => {
   const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
 

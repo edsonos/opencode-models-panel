@@ -13,6 +13,9 @@ const { normText } = require("./core/util.js");
 const { PT, fill } = require("./core/i18n.js");
 
 const TAB_IDS = ["todos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos"];
+// Faixa de preço que cada aba impõe aos cartões: "Pagos por uso" só mostra oferta paga,
+// "Gratuitos" só gratuita e "Assinatura" só de plano. Abas sem faixa definida ficam null.
+const TAB_CLASS = { gratuitos: "free", pagos: "paid", assinatura: "plan" };
 
 function shortDate(value) {
   if (value == null) return "—";
@@ -745,12 +748,24 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
   const actions = env.actions;
 
   // Ofertas da família vêm do índice com o catálogo inteiro: os pills mostram também as
-  // ofertas fora do filtro/aba atual, para o usuário poder trocar de oferta ali mesmo.
+  // ofertas fora do filtro atual, para o usuário poder trocar de oferta ali mesmo.
   const indexed = ctx.families && ctx.families.get(fam.key);
   const allOffers = indexed && indexed.offers.length ? indexed.offers : fam.offers;
+
+  // Na aba de faixa o cartão precisa mostrar a faixa da aba: a escolha salva em
+  // state.ui["offer:…"] só vale se a oferta pertencer a essa faixa — uma escolha grátis
+  // feita em "Todos" não pode vencer o filtro de "Pagos por uso" (nem o contrário).
+  // O pool é o que o seletor oferece na aba atual; na aba sem faixa ele é a família inteira.
+  const tabClass = TAB_CLASS[prefs.tab] || null;
+  const offers = tabClass ? allOffers.filter((o) => o.className === tabClass) : allOffers;
+  const pool = offers.length ? offers : allOffers;
+
   const savedKey = state && state.ui ? state.ui["offer:" + fam.key] : null;
-  let m = savedKey ? allOffers.find((o) => o.key === savedKey) : null;
+  let m = savedKey ? pool.find((o) => o.key === savedKey) : null;
   if (!m) m = fam.primary;
+  // Rede de segurança: a família vem da lista já cortada pela aba, então o primário é da
+  // faixa; se algum dia não for, ainda assim o cartão não pode mostrar outra faixa.
+  if (tabClass && m.className !== tabClass) m = pool[0];
 
   const e = evaluation.byKey.get(m.key);
   const isFree = m.className === "free";
@@ -804,12 +819,14 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
   );
   left.push(ui.text(m.name, { key: "name", size: 15, weight: "semibold", color: "text-strong", noWrap: true, truncate: true }));
   left.push(ui.text(m.fullId + "  ·  " + m.providerLabel, { key: "id", size: 11, mono: true, color: "text-weaker", noWrap: true, truncate: true, selectable: true }));
-  // Seletor de oferta: todas as ofertas da família, mesmo as fora do filtro/aba atual.
-  if (allOffers.length > 1) {
+  // Seletor de oferta: todas as ofertas da família, mesmo as fora do filtro atual — menos
+  // na aba de faixa, onde só a faixa da aba aparece (pill de outra faixa não teria efeito:
+  // a aba define o que o cartão mostra).
+  if (pool.length > 1) {
     left.push(
       ui.row({ key: "offers", w: "full", align: "center", gap: 4, wrap: true }, [
         ui.text(S.card.offersLabel, { key: "olabel", size: 11, color: "text-weak" }),
-        ...allOffers.map((o) =>
+        ...pool.map((o) =>
           ui.pill({ key: "of-" + o.key, text: offerLabel(S, o), pressed: o.key === m.key, onPress: () => actions.setOffer(fam.key, o.key) })
         ),
       ])
