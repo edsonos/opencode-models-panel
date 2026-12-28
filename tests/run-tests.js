@@ -376,6 +376,19 @@ test("free tier auto: chave vai no cabeçalho, nunca na URL da sonda", () => {
   const nv = fv.nvidiaChatRequest("nvidia/x", "nvapi-SEGREDO");
   assert(nv.url.indexOf("SEGREDO") < 0, "a chave da NVIDIA não pode estar na URL");
   assert(nv.headers.authorization.indexOf("nvapi-SEGREDO") >= 0, "a chave da NVIDIA vai no Bearer");
+  const emb = fv.nvidiaEmbeddingsRequest("nvidia/x", "nvapi-SEGREDO");
+  assert(emb.url.indexOf("SEGREDO") < 0, "a chave não pode estar na URL do embedding");
+  assert(emb.headers.authorization.indexOf("nvapi-SEGREDO") >= 0, "embedding também usa Bearer");
+});
+
+test("free tier auto: presunção (400 sem embedding) mantém a regra e nunca vira ajuste", () => {
+  const keep = fv.decide({ provider: "nvidia", id: "x", kind: "left", ruleFree: true }, { api: "assumed-free", soft: true });
+  eq(keep.action, "keep", "presunção mantém a regra atual");
+  eq(keep.soft, true, "fica marcada como presunção, não como prova");
+  assert(keep.warning && keep.warning.code === "assumed-free", "registra a presunção no estado");
+  // mesmo para "entered" (fonte acha gratuito, regra discorda): presunção não adiciona
+  const entered = fv.decide({ provider: "nvidia", id: "x", kind: "entered", ruleFree: false }, { api: "assumed-free", soft: true });
+  eq(entered.action, "keep", "presunção nunca cria ajuste add-free");
 });
 
 // ---------------------------------------------------------------------------
@@ -1874,6 +1887,15 @@ function fvHttp(plan) {
         const st = plan.nvidiaChat && plan.nvidiaChat[model] != null ? plan.nvidiaChat[model] : 200;
         return resp({}, st);
       }
+      if (url.includes("embeddings")) {
+        let model = "?";
+        try {
+          model = JSON.parse(req.body).model;
+        } catch (e) {}
+        calls.probes.push("nvidia-emb:" + model);
+        const st = plan.nvidiaEmb && plan.nvidiaEmb[model] != null ? plan.nvidiaEmb[model] : 200;
+        return resp({}, st);
+      }
       if (url.includes("integrate.api.nvidia.com")) {
         calls.probes.push("nvidia:list");
         const st = plan.nvidiaList != null ? plan.nvidiaList : 200;
@@ -2271,14 +2293,16 @@ async function runTestsAsync() {
     assert(r2.state.overrides.nvidia.removeFree.includes(riva), "listado mas morto: NÃO é gratuito");
     assert(r2.state.overrides.nvidia.addUnavailable.includes(riva), "e fica marcado como indisponível");
     eq(r2.state.pending.length, 0);
-    // 3ª: modelo que existe mas não é de chat (400): o trial cobre — a regra fica
+    // 3ª: modelo que existe mas não é de chat (400): o embedding PROVA a gratuidade
     const titan = "nvidia/cosmos-reason2-8b";
     const plan3 = { ids: { google: FV_G_BASE, nvidia: FV_N_BASE.concat(titan) }, afacIds: { google: FV_G_BASE, nvidia: FV_N_BASE }, nvidiaChat: {} };
     plan3.nvidiaChat[titan] = 400;
+    plan3.nvidiaEmb = {};
+    plan3.nvidiaEmb[titan] = 200;
     const opts3 = fvRun(plan3, { cache: fvCatalog(null, r2.state, [titan]), now: () => FV_NOW + 2 * 3600 * 1000 });
     const r3 = await freeverify.run(opts3);
-    eq(opts3.http.calls.probes, ["nvidia:list", "nvidia:" + titan]);
-    eq(r3.state.pending.length, 0, "400 = existe e responde, só não é de chat: confirmado");
+    eq(opts3.http.calls.probes, ["nvidia:list", "nvidia:" + titan, "nvidia-emb:" + titan], "chat 400 → tenta o embedding");
+    eq(r3.state.pending.length, 0, "embedding serviu = gratuito provado de verdade");
     eq(r3.state.overrides.nvidia.removeFree.includes(titan), false, "o 400 não tira o modelo das regras free");
     assert(r3.state.overrides.nvidia.removeFree.includes(riva), "o riva (morto da 2ª etapa) continua removido");
     // 4ª: bloqueado para a sua chave (403 com a lista funcionando): não é gratuito
@@ -2288,6 +2312,41 @@ async function runTestsAsync() {
     const r4 = await freeverify.run(opts4);
     assert(r4.state.overrides.nvidia.removeFree.includes(titan), "403 com chave válida = bloqueado: sai das regras");
     eq(r4.state.pending.length, 0);
+  });
+
+  await testAsync("free tier auto: candidato que não é de chat — sem prova de embedding vira PRESUNÇÃO rotulada", async () => {
+    // (a) embedding model: chat 400, embedding 200 = gratuito provado pelo uso real
+    const embed = "nvidia/nv-embedqa";
+    const plan1 = { ids: { google: FV_G_BASE, nvidia: FV_N_BASE.concat(embed) }, afacIds: { google: FV_G_BASE, nvidia: FV_N_BASE } };
+    plan1.nvidiaChat = {};
+    plan1.nvidiaChat[embed] = 400;
+    plan1.nvidiaEmb = {};
+    plan1.nvidiaEmb[embed] = 200;
+    const opts1 = fvRun(plan1, { cache: fvCatalog(null, null, [embed]) });
+    const r1 = await freeverify.run(opts1);
+    eq(opts1.http.calls.probes, ["nvidia:list", "nvidia:" + embed, "nvidia-emb:" + embed]);
+    eq(r1.state.pending.length, 0);
+    eq(r1.state.counts.changed, 0, "a regra all já cobria: nenhum ajuste");
+    // (b) modelo de imagem: chat 400 E embedding 404 = PRESUNÇÃO, não prova
+    const img = "nvidia/sana-image";
+    const plan2 = { ids: { google: FV_G_BASE, nvidia: FV_N_BASE.concat(img) }, afacIds: { google: FV_G_BASE, nvidia: FV_N_BASE } };
+    plan2.nvidiaChat = {};
+    plan2.nvidiaChat[img] = 400;
+    plan2.nvidiaEmb = {};
+    plan2.nvidiaEmb[img] = 404;
+    const opts2 = fvRun(plan2, { cache: fvCatalog(null, r1.state, [img]), now: () => FV_NOW + 3600 * 1000 });
+    const r2 = await freeverify.run(opts2);
+    eq(r2.state.pending.length, 0, "presunção não vira pendência");
+    eq(r2.state.overrides.nvidia.addFree, [], "presunção nunca vira ajuste");
+    assert(r2.state.warnings.some((w) => w.code === "assumed-free"), "registra a presunção no estado");
+    assert(String(r2.report[0].detail).indexOf("presumido") >= 0, "o relatório menciona a presunção");
+    const key = Object.keys(r2.state.resolved).find((k) => k.indexOf(img) >= 0);
+    assert(key && r2.state.resolved[key].api === "assumed-free", "o mapa de confirmados rotula como presunção, não como prova");
+    // (c) dia seguinte, mesma situação: presunção registrada — nenhuma sonda nova
+    const opts3 = fvRun(plan2, { cache: fvCatalog(null, r2.state, [img]), now: () => FV_NOW + 25 * 3600 * 1000 });
+    const r3 = await freeverify.run(opts3);
+    eq(opts3.http.calls.probes.length, 0, "presunção no mapa: sem sonda repetida");
+    eq(r3.state.pending.length, 0);
   });
 
   await testAsync("free tier auto: fonte cai usa a outra; as duas caem e mantêm o estado anterior", async () => {

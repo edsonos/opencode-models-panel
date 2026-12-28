@@ -20,7 +20,9 @@
 //      candidatos: 1 consulta à lista (/v1/models) descarta os que já saíram da
 //      API e, para os que continuam listados, UMA chamada real de 1 token PROVA a
 //      gratuidade — a lista mantém ids antigos sem endpoint gratuito, então
-//      presença nela, sozinha, não prova nada;
+//      presença nela, sozinha, não prova nada. Candidato que não aceita chat
+//      (embedding/imagem) tenta uma chamada de embedding; sem prova, é PRESUMIDO
+//      gratuito: a regra fica, mas a presunção nunca vira ajuste nem afirma prova;
 //   5. mudança confirmada vira AJUSTE LOCAL gravado no cache (freeVerify.overrides)
 //      e passa a valer na classificação; o freeConfig.js instalado NUNCA é reescrito;
 //      inconclusivo ou sem chave mantém a regra atual e deixa a divergência PENDENTE
@@ -383,14 +385,25 @@ function nvidiaChatRequest(id, key) {
  *   404/410 = fora do ar — o caso do id antigo que continua na lista /v1/models;
  *   403     = bloqueado para a sua chave (a lista na etapa 1 provou que a chave é
  *             válida, então o bloqueio é do modelo) = não é gratuito para você;
- *   400     = existe e responde, mas não é um modelo de chat — o trial cobre o
- *             modelo, então a regra fica como está;
  *   429/401 = inconclusivo (rate limit / chave), tenta de novo na próxima.
+ * O 400 não entra aqui: mostra que o modelo existe e responde, mas NÃO que o trial
+ * o cobre — é tratado no probeOne (tenta embedding; sem prova, vira presunção).
  */
 function nvidiaChatOutcome(status) {
-  if (status === 200 || status === 503 || status === 400) return { api: "free" };
+  if (status === 200 || status === 503) return { api: "free" };
   if (status === 404 || status === 410 || status === 403) return { api: "unavailable" };
   return { api: "unknown", reason: status === 429 ? "rate-limit" : status === 401 ? "auth" : "http" };
+}
+
+/** Prova real para candidato que não é de chat: um embedding de 1 texto (NIM: /v1/embeddings). */
+function nvidiaEmbeddingsRequest(id, key) {
+  return {
+    url: "https://integrate.api.nvidia.com/v1/embeddings",
+    method: "POST",
+    headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+    body: JSON.stringify({ model: id, input: "oi", input_type: "query" }),
+    timeout: PROBE_TIMEOUT,
+  };
 }
 
 /** Uma confirmação por candidato, sem tentativa repetida: qualquer erro vira "inconclusivo". */
@@ -410,8 +423,21 @@ async function probeOne(http, provider, id, key, nvList) {
     } catch (e) {
       return { api: "unknown", reason: "net" };
     }
-    const status = resp && resp.status ? resp.status : 0;
+    let status = resp && resp.status ? resp.status : 0;
     if (!status) return { api: "unknown", reason: "net" };
+    if (status === 400) {
+      // Existe e responde, mas não aceita chat (embedding/imagem/…). Tenta UMA
+      // prova real pelo endpoint de embeddings; sem ela, PRESUME gratuito (o trial
+      // da NIM cobre o modelo) — presunção marcada como tal, nunca como prova.
+      let emb = null;
+      try {
+        emb = await http.FetchAsync(nvidiaEmbeddingsRequest(id, key));
+      } catch (e) {
+        emb = null;
+      }
+      if (emb && emb.status === 200) return { api: "free", status: 200, via: "embeddings" };
+      return { api: "assumed-free", soft: true, status: 400 };
+    }
     return Object.assign({ status: status }, nvidiaChatOutcome(status));
   }
   let resp = null;
@@ -452,6 +478,11 @@ async function runPool(items, limit, worker) {
  *   pending     -> inconclusivo: mantém tudo e fica no alerta.
  */
 function decide(cand, probe) {
+  if (probe.api === "assumed-free") {
+    // Presunção (não é de chat e o embedding também não serviu): mantém a regra
+    // atual e NUNCA cria ajuste com base em presunção — só uso real confirma.
+    return { action: "keep", soft: true, warning: { code: "assumed-free", provider: cand.provider, id: cand.id } };
+  }
   if (probe.api === "free") {
     if (!cand.ruleFree) return { action: "add-free" };
     if (cand.kind === "left") return { action: "keep", warning: { code: "source-missing", provider: cand.provider, id: cand.id } };
@@ -657,6 +688,7 @@ async function run(opts) {
 
   const pending = [];
   const decisions = [];
+  let assumedCount = 0;
   const seenNoKey = new Set();
   for (const cand of noKeyCands) {
     pending.push({ provider: cand.provider, id: cand.id, kind: cand.kind, reason: "no-key" });
@@ -678,6 +710,7 @@ async function run(opts) {
         // Sonda confirmou que a regra atual está certa: guarda para não repetir a
         // sonda (nem virar pendência) enquanto a situação não mudar.
         resolved[rk] = { kind: cand.kind, ruleFree: cand.ruleFree, api: probeResults[i].api, at: now() };
+        if (d.soft) assumedCount++;
       } else {
         decisions.push({ cand: cand, d: d });
         delete resolved[rk]; // virou ajuste local: a situação agora é outra
@@ -724,6 +757,7 @@ async function run(opts) {
   const parts = [];
   if (decisions.length) parts.push(fill(fv.changed || "", { n: decisions.length }));
   if (pending.length) parts.push(fill(fv.pending || "", { n: pending.length }));
+  if (assumedCount) parts.push(fill(fv.assumed || "", { n: assumedCount }));
   let detail = parts.join(" · ");
   if (!detail) detail = !catalogIds ? fv.noCatalog || "" : candidates.length ? fill(fv.ok || "", { n: candidates.length }) : fv.okPlain || "";
   let status = "ok";
@@ -746,6 +780,7 @@ module.exports = {
   interpretStatus,
   googleProbeRequest,
   nvidiaChatRequest,
+  nvidiaEmbeddingsRequest,
   nvidiaChatOutcome,
   nvidiaModelList,
   probeOne,
