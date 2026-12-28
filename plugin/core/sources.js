@@ -14,6 +14,8 @@ const SECRET_NAMES = {
   aa: "ARTIFICIAL_ANALYSIS_API_KEY",
   hf: "HUGGING_FACE_TOKEN",
   openrouter: "OPENROUTER_API_KEY",
+  google: "GOOGLE_AI_STUDIO_API_KEY",
+  nvidia: "NVIDIA_API_KEY",
 };
 
 const SOURCE_IDS = ["catalog", "openrouter", "modelsdev", "aa", "lmarena"];

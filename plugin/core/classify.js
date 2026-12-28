@@ -28,9 +28,12 @@ function isZeroCost(tiers) {
 }
 
 /**
- * Monta o verificador de gratuidade por regra manual (freeConfig.js).
+ * Monta o verificador de gratuidade por regra manual (freeConfig.js + ajustes locais).
  * Regra "all": todos os modelos do provedor são gratuitos.
  * Regra "freeIds": somente os ids listados são gratuitos (comparação por id exato, em minúsculas).
+ * Regra "excludeIds": ids que NÃO são gratuitos mesmo sob "all" — é o que os ajustes
+ * locais gravados pelo freeverify.js usam para tirar um modelo da regra geral sem
+ * reescrever o freeConfig.js instalado.
  * @param {object|null} freeConfig
  * @returns {(providerId:string, modelId:string) => boolean}
  */
@@ -43,8 +46,12 @@ function buildFreeMatcher(freeConfig) {
   return function isFreeByRule(providerId, modelId) {
     const rule = byProvider[String(providerId || "").toLowerCase()];
     if (!rule) return false;
-    if (rule.all) return true;
     const id = String(modelId || "").toLowerCase();
+    const exclude = Array.isArray(rule.excludeIds) ? rule.excludeIds : [];
+    for (const x of exclude) {
+      if (String(x).toLowerCase() === id) return false;
+    }
+    if (rule.all) return true;
     const ids = Array.isArray(rule.freeIds) ? rule.freeIds : [];
     for (const x of ids) {
       if (String(x).toLowerCase() === id) return true;

@@ -9,6 +9,7 @@ const ui = require("@opencode/ui");
 const panelView = require("./ui.js");
 const { buildViewModel } = require("./core/catalog.js");
 const { needsAutoUpdate, runRefresh, trimCatalogModel, SECRET_NAMES } = require("./core/sources.js");
+const freeverify = require("./core/freeverify.js");
 const { SCENARIOS } = require("./core/pricing.js");
 const { PROFILES } = require("./core/rank.js");
 const { getStrings, detectLocale, fill } = require("./core/i18n.js");
@@ -188,7 +189,7 @@ module.exports = plugin.defineWindow((ctx) => {
     refreshing: false,
     progress: null,
     report: null,
-    hasKey: { aa: null, hf: null, or: null },
+    hasKey: { aa: null, hf: null, or: null, gs: null, nv: null },
     ui: { filtersOpen: false, criteriaOpen: false },
   };
 
@@ -210,7 +211,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   // ------------------------------------------------------------------ segredos (nunca vão para log, cache ou estado do painel)
   async function importSecrets() {
-    const names = [SECRET_NAMES.aa, SECRET_NAMES.hf, SECRET_NAMES.openrouter];
+    const names = [SECRET_NAMES.aa, SECRET_NAMES.hf, SECRET_NAMES.openrouter, SECRET_NAMES.google, SECRET_NAMES.nvidia];
     // 1) plugin/secrets/secrets-import.json (pasta local do projeto; nunca é apagado)
     // 2) plugin-data/modelos/secrets-import.json (arquivo legado; apagado depois de importar)
     let legacy = null;
@@ -317,9 +318,11 @@ module.exports = plugin.defineWindow((ctx) => {
       const aa = await getSecretValue(SECRET_NAMES.aa);
       const hf = await getSecretValue(SECRET_NAMES.hf);
       const or = await getSecretValue(SECRET_NAMES.openrouter);
-      state.hasKey = { aa: !!aa, hf: !!hf, or: !!or };
+      const gs = await getSecretValue(SECRET_NAMES.google);
+      const nv = await getSecretValue(SECRET_NAMES.nvidia);
+      state.hasKey = { aa: !!aa, hf: !!hf, or: !!or, gs: !!gs, nv: !!nv };
     } catch (e) {
-      state.hasKey = { aa: false, hf: false, or: false };
+      state.hasKey = { aa: false, hf: false, or: false, gs: false, nv: false };
     }
   }
 
@@ -381,6 +384,26 @@ module.exports = plugin.defineWindow((ctx) => {
       state.refreshing = true;
       state.progress = { id: "start", label: "Preparando atualização", step: 0, total: 5, detail: "" };
       changed.Fire();
+      // Conferência das regras de free tier: baixa as duas listas externas e sonda só
+      // o que mudou, em PARALELO com a atualização normal (mesma janela, mesmo cache).
+      // "only" é atualização pontual de uma fonte (ex.: catálogo) — não mexe no free tier.
+      const fvPromise = options.only
+        ? Promise.resolve(null)
+        : freeverify
+            .run({
+              cache: cache,
+              force: !!options.force,
+              auto: !!options.auto,
+              freeConfig: manual.freeConfig,
+              http: Http,
+              now: () => Date.now(),
+              getSecret: getSecretValue,
+              strings: strings.refresh,
+            })
+            .catch((e) => {
+              plog("conferência de free tier falhou: " + String((e && e.message) || e).slice(0, 160));
+              return null;
+            });
       let result = null;
       try {
         result = await runRefresh({
@@ -406,6 +429,17 @@ module.exports = plugin.defineWindow((ctx) => {
           cache: cache,
           report: [{ id: "geral", label: strings.refresh.labels.general, status: "falhou", detail: String((e && e.message) || e).slice(0, 160) }],
         };
+      }
+      let fv = null;
+      try {
+        fv = await fvPromise;
+      } catch (e) {
+        fv = null;
+      }
+      if (fv && fv.state && result && result.cache) {
+        // O resultado da conferência entra no mesmo cache (gravado logo abaixo) e no relatório.
+        result.cache.freeVerify = fv.state;
+        if (fv.report && fv.report.length) result.report = result.report.concat(fv.report);
       }
       if (result && result.cache) {
         cache = result.cache;
@@ -782,7 +816,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
     let due = false;
     try {
-      due = !cache || needsAutoUpdate(cache, Date.now());
+      // Vence qualquer fonte normal OU a conferência de free tier (24 h desde a última).
+      due = !cache || needsAutoUpdate(cache, Date.now()) || freeverify.isDue(cache.freeVerify, Date.now(), false, true);
     } catch (e) {
       due = true;
     }

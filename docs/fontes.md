@@ -13,6 +13,7 @@ A lista principal tem **somente** os modelos do catálogo conectado do OpenCode 
 | models.dev | Terceira fonte de preço, contexto e capacidades dos mesmos IDs do catálogo — só entra quando catálogo e OpenRouter não têm informação confiável (entrada **e** saída) | `https://models.dev/api.json` (baixado e filtrado para os IDs necessários antes de guardar) | 1 requisição (~7,5 MB) |
 | Artificial Analysis | Índice de inteligência, índices de código/agente (hoje nulos), velocidade média de saída e TTFT | `https://artificialanalysis.ai/api/v2/language/models/free?page=N` (5 páginas de 200), cabeçalho `x-api-key` | 5 requisições; limite gratuito de 100/dia por chave. Crédito obrigatório: Artificial Analysis (https://artificialanalysis.ai) |
 | LMArena | Preferência humana por categoria (geral, escrita criativa, código, webdev, agente, documentos) | `https://datasets-server.huggingface.co/filter?dataset=lmarena-ai/leaderboard-dataset&config=...&split=latest&where=...` (19 páginas de 100) | 19 requisições; token do Hugging Face é opcional; retry com espera em HTTP 429 |
+| Free-LLM + awesome-free-ai-coding | Listas públicas de modelos gratuitos do Google AI Studio e da NVIDIA NIM, usadas pela verificação automática das regras de free tier | `https://raw.githubusercontent.com/nejib1/Free-LLM/main/data/providers.json` e `https://raw.githubusercontent.com/mvalentsev/awesome-free-ai-coding/main/registry.yaml` | 2 requisições em paralelo por conferência (timeout de 15 s), no máximo 1 por dia; ambas MIT |
 
 ## Como as fontes são combinadas
 
@@ -21,6 +22,7 @@ A lista principal tem **somente** os modelos do catálogo conectado do OpenCode 
 - **Limites (contexto/saída)**: vale o catálogo do OpenCode; se ele não informar, valem OpenRouter e models.dev, com a fonte indicada. Quando nenhuma fonte informa, o painel marca “limites desconhecidos” em vez de presumir compatibilidade.
 - **Benchmarks e confiança**: a LMArena publica amostra (votos/sessões) por linha e é a única fonte que sustenta um nível de confiança; a Artificial Analysis não publica amostra por modelo, por isso aparece como “não informada”. As regras estão em [`formula.md`](formula.md) (seções 5 e 6) e são heurística declarada, não estatística formal.
 - Nenhuma fonte externa adiciona modelos ao painel: a lista é sempre a do catálogo conectado.
+- **Free tier**: as duas listas externas são comparadas com a regra vigente (`freeConfig.js` + ajustes locais já salvos). Só os modelos do catálogo que **entraram, ficaram divergentes ou saíram** viram candidatos — os iguais nunca são testados de novo. Um modelo só conta como **saiu** se a fonte o listava na conferência **anterior** (as listas são curadas, subconjuntos do free tier: mera ausência não é evidência de saída), e um candidato já confirmado uma vez por sonda não volta a ser sondado nem gera pendência enquanto a situação não mudar. Na confirmação, o Google recebe **uma** chamada mínima (1 token) por candidato; na NVIDIA, **uma única** consulta à lista de modelos (`/v1/models`) serve todos os candidatos de uma vez. Confirmado vira ajuste local no cache; inconclusivo mantém a regra atual e fica pendente (ponto piscando em **Atualizar dados**) até a conferência seguinte.
 
 ## Atualização e cache
 
@@ -28,14 +30,17 @@ A lista principal tem **somente** os modelos do catálogo conectado do OpenCode 
 - Na abertura, o painel mostra o cache na hora e só atualiza automaticamente uma fonte se o último **sucesso** dela tiver mais de 24 h. Uma falha recente (menos de 30 min) não é repetida automaticamente para não insistir em fonte fora do ar.
 - O botão **Atualizar dados** força todas as fontes agora e mostra o progresso e um relatório por fonte (também visível na Ajuda).
 - Se uma fonte falhar (fora do ar, HTTP 429, tempo esgotado, sem chave), **o cache bom anterior é mantido** e o painel avisa a idade dos dados e o motivo. Sem internet, o painel continua útil com o último cache.
-- Tempos máximos por fonte na atualização: OpenRouter 25 s, models.dev 60 s, AA 65 s, LMArena 60 s.
+- Tempos máximos por fonte na atualização: OpenRouter 25 s, models.dev 60 s, AA 65 s, LMArena 60 s, listas de free tier 15 s (sondas de confirmação: 12 s).
 - A LMArena também tem um snapshot embutido de 24/12/2026 usado apenas como reserva quando ainda não há cache coletado.
+- A **conferência do free tier** roda em paralelo à atualização normal (não atrasa a abertura), segue o mesmo prazo de 24 h, baixa as duas listas em paralelo e só sonda o que mudou (concorrência de 2 sondas no Google, 1 consulta à lista na NVIDIA, timeout de 12 s, sem tentativas repetidas). Se as duas listas caírem, o estado anterior (ajustes, pendências e confirmações) é mantido.
 
 ## Chaves de API
 
 - `ARTIFICIAL_ANALYSIS_API_KEY` — necessária para a Artificial Analysis.
 - `HUGGING_FACE_TOKEN` — opcional; enviada como `Authorization: Bearer` ao servidor de datasets do Hugging Face.
 - `OPENROUTER_API_KEY` — opcional; enviada como `Authorization: Bearer` à API pública do OpenRouter.
+- `GOOGLE_AI_STUDIO_API_KEY` — opcional; usada só para confirmar mudanças detectadas no free tier do Google AI Studio (sem ela, a conferência compara as listas e avisa que a confirmação ficou pendente).
+- `NVIDIA_API_KEY` — opcional; usada só para confirmar mudanças detectadas no free tier da NVIDIA NIM.
 
 As chaves ficam na pasta local de segredos do projeto: `plugin/secrets/secrets-import.json` (o sandbox do OpenCode só permite ao plugin ler arquivos dentro da própria pasta do plugin). Ao abrir, o plugin copia os valores para o cofre seguro do sistema operacional (Windows Credential Manager), pelo serviço `Secrets` do OpenCode, no namespace do plugin. O arquivo local não é apagado. Se o cofre não estiver disponível, o plugin usa o próprio arquivo local. O painel mostra apenas “configurada / não configurada”.
 
@@ -49,7 +54,7 @@ O arquivo legado `plugin-data/modelos/secrets-import.json` continua sendo aceito
 
 - `plugin/manual/aliases.js` — correspondências de nomes revisadas à mão (com nota e confiança). Gerado a partir de `aliases.json`.
 - `plugin/manual/planConfig.js` — provedores de assinatura/plano; só tem efeito se aparecerem no catálogo conectado.
-- `plugin/manual/freeConfig.js` — regras manuais de gratuidade por free tier (Google AI Studio e NVIDIA); faz o modelo aparecer como GRATUITO mesmo quando o catálogo lista o preço de referência da API paga.
+- `plugin/manual/freeConfig.js` — regras manuais de gratuidade por free tier (Google AI Studio e NVIDIA); faz o modelo aparecer como GRATUITO mesmo quando o catálogo lista o preço de referência da API paga. **Nunca é reescrito**: mudanças confirmadas pela verificação automática ficam como ajustes locais em `cache.json` (`freeVerify.overrides`) e são somadas à regra na hora de classificar.
 - `plugin/manual/lmSnapshot.js` — snapshot embutido da LMArena (reserva).
 - `plugin/manual/seed.js` — captura embutida do catálogo conectado (reserva quando o servidor local não responde).
 - Cotação US$→R$ e premissas de tokens: ajustadas no painel.
@@ -57,4 +62,4 @@ O arquivo legado `plugin-data/modelos/secrets-import.json` continua sendo aceito
 ## Privacidade
 
 - Não há login, scraping ou uso de fontes com senha.
-- Só os endpoints públicos listados acima são chamados; nenhum dado do usuário é enviado para fora (apenas as requisições GET descritas, sem conteúdo de conversas).
+- Só os endpoints públicos listados acima são chamados; nenhum dado do usuário é enviado para fora (as requisições GET descritas e, apenas quando a verificação de free tier detecta uma mudança e há chave, uma chamada POST mínima de confirmação de 1 token para o endpoint do Google ou da NVIDIA — sem conteúdo de conversas).

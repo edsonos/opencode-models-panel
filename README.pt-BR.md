@@ -2,18 +2,18 @@
 
 [English](README.md) | **[Português (Brasil)](README.pt-BR.md)**
 
-**Versão atual: 1.7.0** — [todas as versões](https://github.com/edsonos/opencode-models-panel/releases)
+**Versão atual: 1.8.0** — [todas as versões](https://github.com/edsonos/opencode-models-panel/releases)
 
 Um painel para a barra lateral do **OpenCode Desktop** para consultar, comparar e escolher os modelos de IA **que você realmente pode usar** — os do seu próprio catálogo conectado do OpenCode — enriquecidos com preço público, janela de contexto, capacidades e benchmarks.
 
 ![Painel Modelos em português](docs/screenshots/pt-list.png)
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.7.0-8a5cf6)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.8.0-8a5cf6)
 [![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-blue.svg)](LICENSE)
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-2ea043)
-![Testes](https://img.shields.io/badge/testes-71%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-85%20passando-brightgreen)
 
 ## Por quê
 
@@ -31,7 +31,7 @@ E responde **só para modelos que você pode usar de verdade**: o universo do pa
 - **Só o seu catálogo** — a lista vem do servidor do seu OpenCode (`/api/model`), igual ao seletor do app. Artificial Analysis, LMArena, OpenRouter e models.dev nunca adicionam modelos; só enriquecem os que você tem.
 - **Categorias claras** — abas **Novos / Todos / Gratuitos / Pagos por uso / Assinatura-plano / Conectados / Favoritos** (as que ficam sem modelos somem da barra), com selos `NOVO` (lançamentos dos últimos 15 dias), `GRATUITO`, `PAGO POR USO`, `ASSINATURA/PLANO` e `ROTEADOR · PREÇO VARIÁVEL`.
 - **Um cartão por família de modelo** — o mesmo modelo com oferta grátis e paga, ou em vários provedores (OpenRouter, OpenCode, NVIDIA…), vira um único cartão com seletor **Ofertas**: preço, limites, id e nota seguem sempre a oferta escolhida. No gratuito, os limites ficam no quadro lateral e o preço zero aparece discretamente no rodapé do cartão.
-- **Grátis de verdade (free tier)** — além do preço zero do catálogo, uma regra manual revisada (`plugin/manual/freeConfig.js`) marca como `GRATUITO` os modelos que são gratuitos no free tier do provedor: **todos os do NVIDIA NIM** (trial por rate limit) e a lista explícita do **Google AI Studio** (Flash, Flash-Lite, Helium, Hydrogen, Gemma…), cada um com a nota dos seus limites. O preço listado continua visível como referência da API paga.
+- **Grátis de verdade (free tier)** — além do preço zero do catálogo, uma regra manual revisada (`plugin/manual/freeConfig.js`) marca como `GRATUITO` os modelos que são gratuitos no free tier do provedor: **todos os do NVIDIA NIM** (trial por rate limit) e a lista explícita do **Google AI Studio** (Flash, Flash-Lite, Helium, Hydrogen, Gemma…), cada um com a nota dos seus limites. O preço listado continua visível como referência da API paga. **Verificação automática**: uma vez por dia (e em **Atualizar dados**) as regras são comparadas com duas listas públicas ([Free-LLM](https://github.com/nejib1/Free-LLM) e [awesome-free-ai-coding](https://github.com/mvalentsev/awesome-free-ai-coding), ambas MIT); só o que mudou é confirmado com as suas chaves (`GOOGLE_AI_STUDIO_API_KEY` / `NVIDIA_API_KEY` — uma chamada de 1 token no Google, uma única consulta à lista de modelos na NVIDIA) e confirmado vira ajuste local salvo no cache — o `freeConfig.js` nunca é reescrito. Um modelo só conta como "saiu" se a fonte o listava na conferência anterior (as listas são curadas), e o que já foi confirmado uma vez não é sondado de novo enquanto nada mudar. Sem chave ou com resposta inconclusiva, a regra atual é mantida e o botão **Atualizar dados** ganha um ponto de aviso piscando — que some assim que a confirmação é concluída.
 - **Custo em cenários reais** — quatro predefinições (conversa curta, artigo ou relatório, documento longo, sessão longa de código) com **tokens de entrada/saída ajustáveis**, faixas de preço por contexto aplicadas automaticamente, US$ **e** valor aproximado em reais com cotação manual.
 - **Encaixe no cenário** — cada cartão mostra `VIÁVEL / LIMITADO / INVIÁVEL / LIMITES ?` comparando entrada + saída do cenário com a janela de contexto e o limite de saída máxima. Inviáveis saem da recomendação e da fronteira eficiente **daquele cenário**, mas continuam na listagem, nas outras ordenações e nos detalhes; limites desconhecidos são informados, nunca presumidos.
 - **Confiança da evidência** — `alta / moderada / baixa / não informada` a partir da amostra que a fonte realmente publica (votos/sessões da LMArena) e da idade da medição. É uma **heurística declarada**, exibida ao lado dos benchmarks: o painel nunca inventa amostra, intervalo de confiança ou precisão.
@@ -79,8 +79,9 @@ A fórmula completa — com todos os pesos, as regras de encaixe, a heurística 
 | [Leaderboard LMArena](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) (via servidor de datasets público do Hugging Face) | Preferência humana (Elo) em geral / escrita criativa / código / webdev, score de agente, documentos | Não (token do HF é opcional) |
 | [API pública do OpenRouter](https://openrouter.ai/models) | Preços públicos (entrada, saída, cache e faixas de `min_prompt_tokens`), contexto anunciado, suporte a ferramentas/visão, aliases `~latest` — preço complementar quando o catálogo não informa (só pelo mesmo id) e conferência de divergências | Não (chave opcional aumenta limites) |
 | [models.dev](https://models.dev) | Terceira fonte de preço, contexto e capacidades dos mesmos IDs do catálogo — só entra quando catálogo e OpenRouter não têm informação confiável | Não |
+| [Free-LLM](https://github.com/nejib1/Free-LLM) (`data/providers.json`, MIT) + [awesome-free-ai-coding](https://github.com/mvalentsev/awesome-free-ai-coding) (`registry.yaml`, MIT) | Listas de modelos gratuitos do Google AI Studio e da NVIDIA NIM, usadas para detectar mudanças nas regras de free tier | Não (a *confirmação* de mudanças usa as chaves Google/NVIDIA abaixo) |
 
-- **Cache**: tudo fica em cache local, na pasta de dados do próprio plugin. Cada fonte atualiza **no máximo uma vez por dia** na abertura; **Atualizar dados** força agora. Um snapshot embutido da LMArena (24/12/2026) serve de reserva até a primeira coleta.
+- **Cache**: tudo fica em cache local, na pasta de dados do próprio plugin. Cada fonte atualiza **no máximo uma vez por dia** na abertura; **Atualizar dados** força agora. Um snapshot embutido da LMArena (24/12/2026) serve de reserva até a primeira coleta. A conferência do free tier segue o mesmo prazo de 24 h, baixa as duas listas em paralelo e só sonda os modelos que mudaram (concorrência limitada, timeout curto, sem tentativas repetidas).
 - **Falhas nunca apagam dados bons**: se uma fonte falha, o cache anterior é mantido, e os selos de status / a Ajuda dizem exatamente o que falhou e por quê.
 - **Nada é presumido**: precedência de preço, limites de contexto/saída desconhecidos e confiança da evidência são regras declaradas (ver [`docs/formula.md`](docs/formula.md)); quando a fonte não publica algo, o painel mostra “não informado” em vez de preencher a lacuna.
 - **Créditos**: dados de inteligência e velocidade por [Artificial Analysis](https://artificialanalysis.ai); dados de preferência humana do leaderboard da [LMArena](https://lmarena.ai). Preços do OpenRouter/models.dev podem mudar sem aviso.
@@ -103,13 +104,15 @@ Requisito: [OpenCode Desktop](https://opencode.ai) (contrato de plugin GUI 1.22+
 
 ## Integrações e chaves de API (opcional, mas recomendado)
 
-O painel funciona de fábrica com dados públicos. Três **integrações opcionais** o deixam melhor:
+O painel funciona de fábrica com dados públicos. Estas **integrações opcionais** o deixam melhor:
 
 | Chave | Desbloqueia | Onde conseguir |
 | --- | --- | --- |
 | `ARTIFICIAL_ANALYSIS_API_KEY` | Índice de inteligência + velocidade/TTFT (única chave que adiciona *dados novos*) | [artificialanalysis.ai](https://artificialanalysis.ai) — tier gratuito, 100 requisições/dia |
 | `HUGGING_FACE_TOKEN` | Limites um pouco maiores ao coletar o leaderboard LMArena | [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) |
 | `OPENROUTER_API_KEY` | Limites maiores na API pública do OpenRouter | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
+| `GOOGLE_AI_STUDIO_API_KEY` | Confirmação de mudanças no free tier do Google AI Studio (sem chave, a conferência só compara as listas e avisa) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) — gratuita, sem faturamento anexado |
+| `NVIDIA_API_KEY` | Confirmação de mudanças no free tier da NVIDIA NIM | [build.nvidia.com](https://build.nvidia.com) — chave gratuita do programa de desenvolvedores |
 
 **Como configurar:**
 
@@ -133,7 +136,7 @@ Desligue em **Configurações › Plugins**, ou remova a entrada da lista `plugi
 ## Desenvolvimento
 
 ```bash
-node tests/run-tests.js   # 71 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, render da interface)
+node tests/run-tests.js   # 85 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, verificação automática de free tier, render da interface)
 node tests/smoke.js       # revisão completa sobre o cache local real: todos os perfis × ordenações × cenários
 ```
 

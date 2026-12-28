@@ -10,6 +10,7 @@ const { buildAaIndex, matchAa, buildAaDistributions, rowToObject } = require("./
 const { LM_CATEGORIES, buildLmStore, matchLm, lmLatestDate } = require("./lmarena.js");
 const { normalizeTiers, tiersFromOpenRouter } = require("./pricing.js");
 const { buildPlanMatcher, buildFreeMatcher, buildUnavailableSet, classifyModel } = require("./classify.js");
+const freeverify = require("./freeverify.js");
 const { computeDims } = require("./rank.js");
 const evidence = require("./evidence.js");
 const { PT, fill } = require("./i18n.js");
@@ -104,8 +105,11 @@ function buildViewModel(opts) {
   }
   const lmStore = buildLmStore(lmData);
   const isPlan = buildPlanMatcher(manual.planConfig);
-  const isFreeByRule = buildFreeMatcher(manual.freeConfig);
-  const unavailableIds = buildUnavailableSet(manual.freeConfig);
+  // Regra de free tier VIGENTE = freeConfig.js instalado + ajustes locais confirmados
+  // pela verificação automática (freeVerify.overrides no cache); o freeConfig nunca é reescrito.
+  const freeCfg = freeverify.effectiveFreeConfig(manual.freeConfig, cache.freeVerify && cache.freeVerify.overrides);
+  const isFreeByRule = buildFreeMatcher(freeCfg);
+  const unavailableIds = buildUnavailableSet(freeCfg);
   const aliasEntries = (manual.aliases && manual.aliases.entries) || {};
 
   const models = [];
@@ -358,6 +362,7 @@ function buildViewModel(opts) {
     },
     meta: cache.meta || {},
     savedAt: cache.savedAt || null,
+    freeVerify: freeverify.viewState(cache.freeVerify, now),
   };
   return view;
 }

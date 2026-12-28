@@ -330,6 +330,9 @@ function renderList(ui, env) {
   // ---------------- Cabeçalho fixo ----------------
   const header = [];
   const lang = env.lang();
+  // Alerta do free tier: pendência de divergência OU conferência com mais de 24 h.
+  const fvView = data ? data.freeVerify : null;
+  const freeAlert = !!(fvView && (fvView.pending.length > 0 || fvView.stale));
 
   header.push(
     ui.row({ w: "full", align: "center", gap: 8 }, [
@@ -347,14 +350,20 @@ function renderList(ui, env) {
             onPress: () => actions.openCompare(),
           })
         : null,
-      ui.button({
-        text: state.refreshing ? S.header.updating : S.header.update,
-        icon: "refresh",
-        size: "small",
-        variant: "outline",
-        loading: state.refreshing,
-        onPress: () => actions.refresh(),
-      }),
+      // Ponto de alerta do free tier: pisca quando há divergência pendente ou a
+      // conferência está vencida; some quando a regra está em dia com as fontes.
+      ui.row({ key: "upd", gap: 5, align: "center" }, [
+        freeAlert ? ui.box({ key: "fv-dot", w: 7, h: 7, radius: 4, fill: "status-warning", loop: "blink:1.2:0.4" }) : null,
+        ui.button({
+          text: state.refreshing ? S.header.updating : S.header.update,
+          icon: "refresh",
+          size: "small",
+          variant: freeAlert ? "contrast" : "outline",
+          loading: state.refreshing,
+          help: freeAlert ? S.header.updateHelpFree : undefined,
+          onPress: () => actions.refresh(),
+        }),
+      ]),
       ui.iconButton({ icon: "help", size: "small", variant: "ghost", help: S.header.help, onPress: () => actions.openHelp() }),
     ])
   );
@@ -673,6 +682,29 @@ function renderPicker(ui, data, env) {
   return ui.col(props, rows);
 }
 
+/** Resumo curto das pendências do free tier: "2 modelos novos no Google, 1 modelo saiu da NVIDIA". */
+function freePendingSummary(pending, S) {
+  const KIND_KEY = { entered: "new", left: "left", ambiguous: "amb" };
+  const counts = {};
+  for (const p of pending || []) {
+    const k = String(p.kind || "entered") + "|" + String(p.provider || "");
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  const parts = [];
+  for (const k of Object.keys(counts)) {
+    const i = k.indexOf("|");
+    const kind = k.slice(0, i);
+    const prov = k.slice(i + 1);
+    const n = counts[k];
+    const P = S.status.freePart;
+    const tpl = kind === "left" ? (n === 1 ? P.left1 : P.leftN) : kind === "ambiguous" ? (n === 1 ? P.amb1 : P.ambN) : n === 1 ? P.new1 : P.newN;
+    // A frase do provedor já traz a preposição certa do idioma ("no Google" / "da NVIDIA").
+    const phrase = (S.status.freeProv && S.status.freeProv[prov] && S.status.freeProv[prov][KIND_KEY[kind] || "new"]) || prov;
+    parts.push(fill(tpl, { n: n, p: phrase }));
+  }
+  return parts.join(", ");
+}
+
 function statusBlock(ui, env, data) {
   const S = env.strings;
   const state = env.state;
@@ -703,6 +735,13 @@ function statusBlock(ui, env, data) {
   children.push(ui.row({ w: "full", gap: 4, wrap: true, align: "center" }, chips));
 
   const warn = [];
+  // Free tier: pendência de divergência (lista externa ≠ regra vigente) e/ou falta de chave.
+  const fv = data.freeVerify;
+  if (fv) {
+    if (fv.pending.length) warn.push(fill(S.status.warnFree, { list: freePendingSummary(fv.pending, S) }));
+    if (fv.noKey) warn.push(S.status.warnFreeNoKey);
+    if (fv.pending.some((p) => p && p.reason === "auth")) warn.push(S.status.warnFreeAuth);
+  }
   if (data.catalog.source === "seed") warn.push(fill(S.status.warnSeed, { date: fmt.fmtDate(data.catalog.fetchedAt) }));
   if (data.lm.source === "embutido") warn.push(fill(S.status.warnLmEmb, { date: fmt.fmtIsoDate(data.lm.date) }));
   if (state.report) {
@@ -1591,6 +1630,7 @@ function renderHelp(ui, env) {
         cats: LM_CATEGORIES.map((c) => lmCatLabel(S, c.id, c.label) + " " + (data.lm.categories[c.id] ? data.lm.categories[c.id].count : 0)).join(", "),
       })
     );
+    src.push(fill(H.src.fv, { date: data.freeVerify && data.freeVerify.checkedAt ? fmt.fmtDateTime(data.freeVerify.checkedAt) : H.src.noData }));
     src.push(fill(H.src.cache, { date: fmt.fmtDateTime(data.savedAt), age: ageOf(data.savedAt, env.now(), S) }));
   }
   children.push(helpSection(ui, env, "fontes", H.sections.fontes.title, src.map((l, i) => para(ui, "f" + i, l))));
@@ -1629,7 +1669,9 @@ function renderHelp(ui, env) {
     para(ui, "k2", keyLine(H.keys.aa, hk.aa)),
     para(ui, "k3", keyLine(H.keys.hf, hk.hf)),
     para(ui, "k4", keyLine(H.keys.or, hk.or)),
-    para(ui, "k5", keysSec.outro[0]),
+    para(ui, "k5", keyLine(H.keys.gs, hk.gs)),
+    para(ui, "k6", keyLine(H.keys.nv, hk.nv)),
+    para(ui, "k7", keysSec.outro[0]),
   ];
   children.push(helpSection(ui, env, "chaves", keysSec.title, keyChildren));
 

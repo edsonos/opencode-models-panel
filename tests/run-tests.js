@@ -16,6 +16,8 @@ const aa = require(path.join(root, "core", "aa.js"));
 const lm = require(path.join(root, "core", "lmarena.js"));
 const sources = require(path.join(root, "core", "sources.js"));
 const catalog = require(path.join(root, "core", "catalog.js"));
+const freeverify = require(path.join(root, "core", "freeverify.js"));
+const fv = freeverify;
 const limits = require(path.join(root, "core", "limits.js"));
 const evidence = require(path.join(root, "core", "evidence.js"));
 const i18n = require(path.join(root, "core", "i18n.js"));
@@ -294,6 +296,76 @@ test("free tier: id indisponível aparece com aviso e fora dos gratuitos", () =>
   assert(dead.warnings.some((w) => /Indisponível/.test(w)), "deveria ter o aviso de indisponível");
   const alive = view.byKey.get("google/gemini-3.8-flash");
   assert(!alive.warnings.some((w) => /Indisponível/.test(w)), "modelo disponível não pode ter o aviso");
+});
+
+test("free tier auto: parse das duas fontes (JSON do Free-LLM e YAML com âncoras do AFAC)", () => {
+  const llm = {
+    name: "fixture",
+    providers: [
+      { slug: "google-ai-studio", models: [{ id: "gemini-x" }, { id: "gemma-y" }] },
+      { slug: "nvidia-nim", models: [{ id: "z-ai/glm-5.3-flash" }] },
+      { slug: "outra-coisa", models: [{ id: "nao-entra" }] },
+    ],
+  };
+  eq(fv.parseFreeLLM(llm), { google: ["gemini-x", "gemma-y"], nvidia: ["z-ai/glm-5.3-flash"] });
+  eq(fv.parseFreeLLM({ providers: [{ slug: "desconhecido", models: [{ id: "z" }] }] }), { google: [], nvidia: [] });
+  const yaml = [
+    "- id: google-ai-studio",
+    "  name: Google AI Studio",
+    "  api:",
+    "    base_url: https://example.test/",
+    "    model_ids:",
+    "    - &anc gemini-x",
+    "    - gemini-y",
+    "    model_bindings:",
+    "      *anc:",
+    "        family: gemini-x",
+    "- id: nvidia-nim",
+    "  api:",
+    "    model_ids: [z-ai/glm-5.3-flash, nvidia/k1]",
+    "- id: outro-provedor",
+    "  api:",
+    "    model_ids:",
+    "    - nao-deve-entrar",
+  ].join("\n");
+  eq(fv.parseRegistry(yaml), { google: ["gemini-x", "gemini-y"], nvidia: ["z-ai/glm-5.3-flash", "nvidia/k1"] });
+});
+
+test("free tier auto: ajustes locais viram config efetiva sem tocar no freeConfig", () => {
+  const base = { providers: { nvidia: { all: true }, google: { freeIds: ["a"], unavailableIds: ["b"] } } };
+  const eff = fv.effectiveFreeConfig(base, {
+    google: { addFree: ["c"], removeFree: ["a"], addUnavailable: ["d"] },
+    nvidia: { removeFree: ["n1"] },
+  });
+  eq(eff.providers.google.freeIds, ["c"]);
+  eq(eff.providers.google.unavailableIds, ["b", "d"]);
+  eq(eff.providers.nvidia.excludeIds, ["n1"]);
+  // a base NUNCA é mutada (o freeConfig.js instalado fica intacto)
+  eq(base.providers.google.freeIds, ["a"]);
+  eq(base.providers.google.unavailableIds, ["b"]);
+  const m = classify.buildFreeMatcher(eff);
+  eq(m("nvidia", "n1"), false, "excludeIds tira o modelo da regra all");
+  eq(m("nvidia", "outra"), true, "o resto da regra all continua valendo");
+  eq(m("google", "c"), true, "addFree entra na lista");
+  eq(m("google", "a"), false, "removeFree sai da lista");
+  const un = classify.buildUnavailableSet(eff);
+  assert(un.has("google/d"), "addUnavailable entra no conjunto");
+});
+
+test("free tier auto: a visão avisa quando a conferência está vencida ou há pendência", () => {
+  const now = 1766762400000;
+  eq(fv.viewState(null, now).stale, true, "nunca conferido = vencido");
+  const fresh = {
+    schema: 1,
+    meta: { lastAttempt: now - 1000, lastSuccess: now - 1000, status: "ok", error: null },
+    pending: [{ provider: "google", id: "x", kind: "entered", reason: "rate-limit" }],
+    warnings: [],
+    noKey: false,
+  };
+  const v = fv.viewState(fresh, now);
+  eq(v.stale, false, "conferido agora = em dia");
+  eq(v.pending.length, 1, "a pendência aparece na visão");
+  eq(fv.viewState(fresh, now + 25 * 3600 * 1000).stale, true, "25 h depois vence");
 });
 
 // ---------------------------------------------------------------------------
@@ -1698,6 +1770,127 @@ const baseRefreshOpts = {
   seed: { models: [], capturedAt: null },
 };
 
+// ---------------- Verificação automática do free tier (freeverify) ----------------
+
+const FV_NOW = 1766762400000;
+const FV_PAID = [{ input: 1, output: 2 }];
+
+// Regra local de teste: dois ids gratuitos no Google, um indisponível e NVIDIA inteira.
+const FV_FREE_CONFIG = {
+  version: 1,
+  providers: {
+    nvidia: { all: true },
+    google: { freeIds: ["gemini-helium", "gemini-3.8-flash"], unavailableIds: ["gemini-2.5-flash-lite"] },
+  },
+};
+
+const FV_G_BASE = ["gemini-helium", "gemini-3.8-flash"]; // = freeIds: as fontes concordam com a regra
+const FV_N_BASE = ["z-ai/glm-5.3-flash", "nvidia/nemotron-3-ultra-550b-a55b"];
+
+function fvLLM(ids) {
+  return {
+    name: "fixture",
+    providers: [
+      { slug: "google-ai-studio", models: ids.google.map((id) => ({ id: id })) },
+      { slug: "nvidia-nim", models: ids.nvidia.map((id) => ({ id: id })) },
+      { slug: "outra-coisa", models: [{ id: "nao-entra" }] },
+    ],
+  };
+}
+
+function fvAfac(ids) {
+  const lines = ["- id: google-ai-studio", "  api:", "    model_ids:"];
+  for (const id of ids.google) lines.push("    - " + id);
+  lines.push("- id: nvidia-nim", "  api:", "    model_ids:");
+  for (const id of ids.nvidia) lines.push("    - " + id);
+  return lines.join("\n");
+}
+
+/** Cache de teste só com o que o freeverify usa: catálogo google/nvidia (+ freeVerify opcional). */
+function fvCatalog(extraGoogle, freeVerifyState, extraNvidia) {
+  const models = [
+    rawModel("google", "gemini-helium", "Gemini Helium", FV_PAID),
+    rawModel("google", "gemini-3.8-flash", "Gemini 3.8 Flash", FV_PAID),
+    rawModel("google", "gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite", FV_PAID),
+    rawModel("nvidia", "z-ai/glm-5.3-flash", "GLM 5.3 Flash", FV_PAID),
+    rawModel("nvidia", "nvidia/nemotron-3-ultra-550b-a55b", "Nemotron Ultra", FV_PAID),
+  ];
+  for (const id of extraGoogle || []) models.push(rawModel("google", id, id, FV_PAID));
+  for (const id of extraNvidia || []) models.push(rawModel("nvidia", id, id, FV_PAID));
+  const cache = {
+    schema: 1,
+    savedAt: FV_NOW,
+    catalog: { fetchedAt: FV_NOW, source: "server", directory: null, models: models.map(sources.trimCatalogModel) },
+  };
+  if (freeVerifyState) cache.freeVerify = freeVerifyState;
+  return cache;
+}
+
+/**
+ * Http falso só do universo do freeverify: as duas fontes e as sondas do Google/NVIDIA.
+ * Registra tudo em http.calls (sources = baixadas, probes = sondas disparadas).
+ */
+function fvHttp(plan) {
+  plan = plan || {};
+  const ids = plan.ids || { google: FV_G_BASE, nvidia: FV_N_BASE };
+  const calls = { sources: 0, probes: [] };
+  const http = {
+    FetchAsync: async (req) => {
+      const url = req.url || "";
+      if (url.includes("Free-LLM")) {
+        calls.sources++;
+        if (plan.llmDown) return { ok: false, status: 503, headers: {}, text: "indisponível", error: "indisponível" };
+        return resp(plan.llm || fvLLM(ids));
+      }
+      if (url.includes("awesome-free-ai-coding")) {
+        calls.sources++;
+        if (plan.afacDown) return { ok: false, status: 503, headers: {}, text: "indisponível", error: "indisponível" };
+        const text = plan.afacText != null ? plan.afacText : fvAfac(plan.afacIds || ids);
+        return { ok: true, status: 200, headers: {}, text: text, json: null };
+      }
+      if (url.includes("generativelanguage")) {
+        const m = url.match(/models\/([^:?]+)/);
+        const id = m ? decodeURIComponent(m[1]) : "?";
+        calls.probes.push("google:" + id);
+        const st = plan.google && plan.google[id] != null ? plan.google[id] : 200;
+        return resp({}, st);
+      }
+      if (url.includes("integrate.api.nvidia.com")) {
+        calls.probes.push("nvidia:list");
+        const st = plan.nvidiaList != null ? plan.nvidiaList : 200;
+        if (st !== 200) return resp({}, st);
+        // Lista da NIM: por padrão devolve o que as fontes listam (+ extras do plano).
+        const all = (plan.nvidiaIds || ids.nvidia).concat(plan.nvidiaExtra || []);
+        const data = { data: all.map((id) => ({ id: id })) };
+        return { ok: true, status: 200, headers: {}, text: JSON.stringify(data), json: data };
+      }
+      return { ok: false, status: 404, headers: {}, text: "not found", error: "not found" };
+    },
+  };
+  http.calls = calls;
+  return http;
+}
+
+function fvRun(plan, over) {
+  const p = plan || {};
+  return Object.assign(
+    {
+      force: true,
+      auto: false,
+      freeConfig: FV_FREE_CONFIG,
+      http: fvHttp(p),
+      now: () => FV_NOW,
+      getSecret: p.keys === false ? async () => null : async () => "chave-de-teste",
+      strings: i18n.PT.refresh,
+    },
+    over || {}
+  );
+}
+
+function fvView(cache) {
+  return catalog.buildViewModel({ cache: cache, manual: Object.assign({}, manual, { freeConfig: FV_FREE_CONFIG }), now: FV_NOW });
+}
+
 async function runTestsAsync() {
   await testAsync("LMArena: busca paginada usa /filter e mapeia campos de Elo e de score", lmArenaFetchTest);
 
@@ -1845,6 +2038,242 @@ async function runTestsAsync() {
     const view = catalog.buildViewModel({ cache: r.cache, manual: manual, now: 1 });
     eq(view.models.length, 0);
     assert(r.report.some((x) => x.id === "openrouter" && x.status === "falhou"), "deveria relatar falha do OpenRouter");
+  });
+
+  // ---------------- Verificação automática do free tier ----------------
+
+  await testAsync("free tier auto: nada mudou — zero sondas, regras intactas e estado em dia", async () => {
+    const opts = fvRun({}, { cache: fvCatalog() });
+    const r = await freeverify.run(opts);
+    eq(opts.http.calls.sources, 2, "deveria baixar as duas fontes");
+    eq(opts.http.calls.probes.length, 0, "sem mudança: nenhuma sonda");
+    eq(r.state.pending.length, 0);
+    eq(r.state.counts.checked, 0);
+    eq(r.state.overrides.google.addFree, []);
+    eq(r.report[0].status, "ok");
+    const view = fvView(Object.assign({}, opts.cache, { freeVerify: r.state }));
+    eq(view.byKey.get("google/gemini-helium").className, "free");
+    eq(view.byKey.get("google/gemini-2.5-flash-lite").className, "paid");
+    eq(view.freeVerify.stale, false, "conferido agora: não está vencido");
+  });
+
+  await testAsync("free tier auto: modelo novo confirmado vira ajuste local e passa a ser GRATUITO", async () => {
+    const plan = { ids: { google: FV_G_BASE.concat("gemini-4-neon"), nvidia: FV_N_BASE }, google: { "gemini-4-neon": 200 } };
+    const opts = fvRun(plan, { cache: fvCatalog(["gemini-4-neon"]) });
+    const r = await freeverify.run(opts);
+    eq(opts.http.calls.probes, ["google:gemini-4-neon"], "só o modelo que mudou é sondado");
+    eq(r.state.pending.length, 0);
+    eq(r.state.counts.changed, 1);
+    assert(r.state.overrides.google.addFree.includes("gemini-4-neon"), "o ajuste local deveria ser salvo");
+    eq(FV_FREE_CONFIG.providers.google.freeIds.includes("gemini-4-neon"), false, "o freeConfig de origem não é reescrito");
+    const view = fvView(Object.assign({}, opts.cache, { freeVerify: r.state }));
+    const neon = view.byKey.get("google/gemini-4-neon");
+    eq(neon.className, "free");
+    assert(neon.freeByRule, "deveria ser gratuito POR REGRA (ajuste local)");
+  });
+
+  await testAsync("free tier auto: modelo que ESTAVA na lista e saiu (404) sai das regras locais e ganha o aviso", async () => {
+    // 1ª conferência: as fontes listam o helium — regra em dia, nada a sondar.
+    const opts1 = fvRun({ ids: { google: FV_G_BASE, nvidia: FV_N_BASE } }, { cache: fvCatalog() });
+    const r1 = await freeverify.run(opts1);
+    eq(opts1.http.calls.probes.length, 0);
+    eq(r1.state.pending.length, 0);
+    // 2ª conferência: as fontes REMOVERAM o helium da lista — agora ele é candidato.
+    const plan2 = { ids: { google: ["gemini-3.8-flash"], nvidia: FV_N_BASE }, google: { "gemini-helium": 404 } };
+    const opts2 = fvRun(plan2, { cache: fvCatalog(null, r1.state), now: () => FV_NOW + 3600 * 1000 });
+    const r2 = await freeverify.run(opts2);
+    eq(opts2.http.calls.probes, ["google:gemini-helium"], "só o modelo que a fonte deixou de listar é sondado");
+    assert(r2.state.overrides.google.removeFree.includes("gemini-helium"), "removeFree deveria ser salvo");
+    assert(r2.state.overrides.google.addUnavailable.includes("gemini-helium"), "confirmado fora do ar vira indisponível");
+    eq(r2.state.pending.length, 0);
+    const view = fvView(Object.assign({}, opts2.cache, { freeVerify: r2.state }));
+    const h = view.byKey.get("google/gemini-helium");
+    eq(h.className, "paid");
+    assert(h.warnings.some((w) => /Indisponível/.test(w)), "deveria mostrar o aviso de indisponível");
+  });
+
+  await testAsync("free tier auto: primeira conferência NÃO inventa \"saiu\" (lista curada ausente não é evidência)", async () => {
+    // As fontes não listam o helium, mas nunca o listaram antes: a regra fica, sem sonda
+    // e sem pendência — é exatamente o alarme falso que deixava o aviso eterno.
+    const plan = { ids: { google: ["gemini-3.8-flash"], nvidia: FV_N_BASE } };
+    const opts = fvRun(plan, { cache: fvCatalog() });
+    const r = await freeverify.run(opts);
+    eq(opts.http.calls.probes.length, 0, "sem lista anterior, ausência não gera candidato");
+    eq(r.state.pending.length, 0);
+    eq(r.report[0].status, "ok");
+    const view = fvView(Object.assign({}, opts.cache, { freeVerify: r.state }));
+    eq(view.byKey.get("google/gemini-helium").className, "free", "a regra atual continua valendo");
+    eq(view.freeVerify.pending.length, 0, "sem pendência");
+    eq(view.freeVerify.stale, false, "conferido agora: sem bolinha e sem aviso");
+  });
+
+  await testAsync("free tier auto: fonte removeu da lista mas a API mantém no ar — regra fica e a sonda não se repete", async () => {
+    const opts1 = fvRun({ ids: { google: FV_G_BASE, nvidia: FV_N_BASE } }, { cache: fvCatalog() });
+    const r1 = await freeverify.run(opts1);
+    const plan2 = { ids: { google: ["gemini-3.8-flash"], nvidia: FV_N_BASE }, google: { "gemini-helium": 200 } };
+    const opts2 = fvRun(plan2, { cache: fvCatalog(null, r1.state), now: () => FV_NOW + 3600 * 1000 });
+    const r2 = await freeverify.run(opts2);
+    eq(opts2.http.calls.probes, ["google:gemini-helium"]);
+    assert(r2.state.warnings.some((w) => w.code === "source-missing"), "registra que a fonte deixou de listar");
+    eq(r2.state.overrides.google.removeFree, [], "API confirmou no ar: nenhum ajuste");
+    eq(r2.state.pending.length, 0, "confirmado: nada pendente");
+    // 3ª conferência: a fonte volta a listar (situação muda, modelo não é mais candidato).
+    const opts3 = fvRun({ ids: { google: FV_G_BASE, nvidia: FV_N_BASE } }, { cache: fvCatalog(null, r2.state), now: () => FV_NOW + 2 * 3600 * 1000 });
+    const r3 = await freeverify.run(opts3);
+    eq(opts3.http.calls.probes.length, 0, "listado de novo = de acordo com a regra: sem sonda");
+    // 4ª conferência: a fonte remove de novo — situação JÁ confirmada antes, não repete a sonda.
+    const opts4 = fvRun(plan2, { cache: fvCatalog(null, r3.state), now: () => FV_NOW + 3 * 3600 * 1000 });
+    const r4 = await freeverify.run(opts4);
+    eq(opts4.http.calls.probes.length, 0, "mesma situação confirmada antes: sonda não se repete");
+    eq(r4.state.pending.length, 0);
+    eq(r4.state.overrides.google.removeFree, [], "a regra original continua valendo");
+  });
+
+  await testAsync("free tier auto: sem chave não há sonda — a divergência fica pendente com aviso", async () => {
+    const plan = { ids: { google: FV_G_BASE.concat("gemini-4-neon"), nvidia: FV_N_BASE }, keys: false };
+    const opts = fvRun(plan, { cache: fvCatalog(["gemini-4-neon"]) });
+    const r = await freeverify.run(opts);
+    eq(opts.http.calls.probes.length, 0, "sem chave não sonda");
+    eq(r.state.pending.length, 1);
+    eq(r.state.pending[0].reason, "no-key");
+    eq(r.state.overrides.google.addFree, [], "sem confirmação não grava ajuste");
+    assert(r.state.warnings.some((w) => w.code === "no-key"), "deveria avisar que falta a chave");
+    eq(r.report[0].status, "sem-chave");
+    const view = fvView(Object.assign({}, opts.cache, { freeVerify: r.state }));
+    eq(view.byKey.get("google/gemini-4-neon").className, "paid", "a regra atual é mantida");
+    eq(view.freeVerify.pending.length, 1, "a pendência chega na visão");
+    // (b) com a chave configurada, a conferência seguinte confirma e LIMPA a pendência
+    const plan2 = { ids: { google: FV_G_BASE.concat("gemini-4-neon"), nvidia: FV_N_BASE }, google: { "gemini-4-neon": 200 } };
+    const opts2 = fvRun(plan2, { cache: fvCatalog(["gemini-4-neon"], r.state), now: () => FV_NOW + 3600 * 1000 });
+    const r2 = await freeverify.run(opts2);
+    eq(r2.state.pending.length, 0, "com a chave a pendência se resolve");
+    assert(r2.state.overrides.google.addFree.includes("gemini-4-neon"), "confirmado vira ajuste local");
+    const view2 = fvView(Object.assign({}, opts2.cache, { freeVerify: r2.state }));
+    eq(view2.freeVerify.pending.length, 0, "sem pendência: sem aviso e sem bolinha");
+  });
+
+  await testAsync("free tier auto: 429 é inconclusivo — mantém a regra atual e tenta de novo na próxima", async () => {
+    const plan = { ids: { google: FV_G_BASE.concat("gemini-4-neon"), nvidia: FV_N_BASE }, google: { "gemini-4-neon": 429 } };
+    const opts = fvRun(plan, { cache: fvCatalog(["gemini-4-neon"]) });
+    const r = await freeverify.run(opts);
+    eq(opts.http.calls.probes.length, 1, "a sonda roda uma única vez, sem repetição");
+    eq(r.state.overrides.google.addFree, [], "429 não confirma nada");
+    eq(r.state.pending.length, 1);
+    eq(r.state.pending[0].reason, "rate-limit");
+    eq(r.report[0].status, "ok");
+    const view = fvView(Object.assign({}, opts.cache, { freeVerify: r.state }));
+    eq(view.byKey.get("google/gemini-4-neon").className, "paid");
+    // na conferência seguinte o 429 não trava nada: tenta de novo e resolve
+    const plan2 = { ids: { google: FV_G_BASE.concat("gemini-4-neon"), nvidia: FV_N_BASE }, google: { "gemini-4-neon": 200 } };
+    const opts2 = fvRun(plan2, { cache: fvCatalog(["gemini-4-neon"], r.state), now: () => FV_NOW + 3600 * 1000 });
+    const r2 = await freeverify.run(opts2);
+    eq(opts2.http.calls.probes.length, 1, "429 não fica preso: sonda de novo na próxima");
+    eq(r2.state.pending.length, 0, "confirmado agora: pendência limpa");
+    assert(r2.state.overrides.google.addFree.includes("gemini-4-neon"));
+  });
+
+  await testAsync("free tier auto: fontes discordantes — a sonda decide com chave; sem chave fica pendente", async () => {
+    const both = { google: FV_G_BASE.concat("gemini-4-neon"), nvidia: FV_N_BASE };
+    // (a) com chave: uma fonte lista o modelo e a outra não; a API confirma gratuito
+    const planA = { ids: both, afacIds: { google: FV_G_BASE, nvidia: FV_N_BASE }, google: { "gemini-4-neon": 200 } };
+    const optsA = fvRun(planA, { cache: fvCatalog(["gemini-4-neon"]) });
+    const rA = await freeverify.run(optsA);
+    eq(optsA.http.calls.probes, ["google:gemini-4-neon"], "divergente também é sondado");
+    eq(rA.state.pending.length, 0, "a sonda resolve a divergência");
+    assert(rA.state.overrides.google.addFree.includes("gemini-4-neon"));
+    // (b) sem chave: a mesma divergência fica pendente como "ambiguous"
+    const optsB = fvRun(Object.assign({}, planA, { keys: false }), { cache: fvCatalog(["gemini-4-neon"]) });
+    const rB = await freeverify.run(optsB);
+    eq(rB.state.pending.length, 1);
+    eq(rB.state.pending[0].kind, "ambiguous");
+    eq(rB.state.pending[0].reason, "no-key");
+    // (c) com a chave e a divergência persistindo, a sonda confirma UMA vez e para:
+    //     a discordância entre as listas não pode virar aviso eterno.
+    const planC = { ids: both, afacIds: { google: FV_G_BASE, nvidia: FV_N_BASE }, google: { "gemini-4-neon": 200 } };
+    const optsC = fvRun(planC, { cache: fvCatalog(["gemini-4-neon"], rB.state), now: () => FV_NOW + 3600 * 1000 });
+    const rC = await freeverify.run(optsC);
+    eq(rC.state.pending.length, 0, "confirmado: pendência limpa");
+    eq(optsC.http.calls.probes.length, 1, "confirma a divergência uma única vez");
+    // (d) virou ajuste local: uma ÚLTIMA sonda confirma a nova situação e para de vez
+    const optsD = fvRun(planC, { cache: fvCatalog(["gemini-4-neon"], rC.state), now: () => FV_NOW + 2 * 3600 * 1000 });
+    const rD = await freeverify.run(optsD);
+    eq(optsD.http.calls.probes.length, 1, "situação nova (ajuste aplicado): confirma mais uma vez");
+    eq(rD.state.pending.length, 0);
+    // (e) a partir daqui a discordância entre as listas nunca mais vira aviso
+    const optsE = fvRun(planC, { cache: fvCatalog(["gemini-4-neon"], rD.state), now: () => FV_NOW + 3 * 3600 * 1000 });
+    const rE = await freeverify.run(optsE);
+    eq(optsE.http.calls.probes.length, 0, "situação já confirmada: não sonda de novo");
+    eq(rE.state.pending.length, 0);
+    eq(rE.state.overrides.google.addFree.includes("gemini-4-neon"), true, "o ajuste confirmado continua valendo");
+  });
+
+  await testAsync("free tier auto: NVIDIA confirma pela LISTA de modelos — uma consulta para todos os candidatos", async () => {
+    const nano = "nvidia/nemotron-3-nano";
+    // (a) discordância (Free-LLM lista, AFAC não): a lista da NIM confirma gratuito
+    const planA = { ids: { google: FV_G_BASE, nvidia: FV_N_BASE.concat(nano) }, afacIds: { google: FV_G_BASE, nvidia: FV_N_BASE } };
+    const optsA = fvRun(planA, { cache: fvCatalog(null, null, [nano]) });
+    const rA = await freeverify.run(optsA);
+    eq(optsA.http.calls.probes, ["nvidia:list"], "uma única consulta à lista da NIM");
+    eq(rA.state.pending.length, 0, "presente na lista = gratuito confirmado");
+    eq(rA.state.counts.changed, 0, "a regra all já dizia gratuito: nenhum ajuste");
+    assert(rA.state.warnings.some((w) => w.code === "sources-disagree"), "registra a discordância das listas");
+    // (b) a NIM removeu o modelo (sumiu da lista): confirmado fora do ar vira ajuste
+    const planB = { ids: { google: FV_G_BASE, nvidia: FV_N_BASE }, nvidiaIds: [] };
+    const optsB = fvRun(planB, { cache: fvCatalog(null, rA.state, [nano]), now: () => FV_NOW + 3600 * 1000 });
+    const rB = await freeverify.run(optsB);
+    assert(rB.state.overrides.nvidia.removeFree.includes(nano), "saiu da lista da NIM: removeFree");
+    assert(rB.state.overrides.nvidia.addUnavailable.includes(nano), "e fica marcado como indisponível");
+    eq(rB.state.pending.length, 0, "confirmado: nada pendente");
+    const view = fvView(Object.assign({}, optsB.cache, { freeVerify: rB.state }));
+    eq(view.byKey.get("nvidia/" + nano).className, "paid", "fora do ar não é gratuito");
+    // (c) lista inacessível (429): inconclusivo, fica pendente sem travar nada
+    const bolt = "moonshotai/kimi-k3.1-pro";
+    const planC = { ids: { google: FV_G_BASE, nvidia: FV_N_BASE.concat(bolt) }, afacIds: { google: FV_G_BASE, nvidia: FV_N_BASE }, nvidiaList: 429 };
+    const optsC = fvRun(planC, { cache: fvCatalog(null, rB.state, [bolt]), now: () => FV_NOW + 2 * 3600 * 1000 });
+    const rC = await freeverify.run(optsC);
+    eq(rC.state.pending.length, 1);
+    eq(rC.state.pending[0].reason, "rate-limit");
+  });
+
+  await testAsync("free tier auto: fonte cai usa a outra; as duas caem e mantêm o estado anterior", async () => {
+    // (a) só o AFAC cai: roda com o Free-LLM e registra a fonte caída
+    const optsA = fvRun({ afacDown: true }, { cache: fvCatalog() });
+    const rA = await freeverify.run(optsA);
+    eq(rA.state.meta.status, "partial");
+    assert(rA.state.warnings.some((w) => w.code === "source-down" && w.src === "afac"), "deveria avisar a fonte caída");
+    eq(rA.report[0].status, "ok");
+    eq(rA.state.pending.length, 0);
+    // (b) as duas caem: falha no relatório e estado anterior preservado
+    const prev = rA.state;
+    const prevOverrides = JSON.stringify(prev.overrides);
+    const prevPending = JSON.stringify(prev.pending);
+    const optsB = fvRun({ llmDown: true, afacDown: true }, { cache: fvCatalog(null, prev), now: () => FV_NOW + 3600 * 1000 });
+    const rB = await freeverify.run(optsB);
+    eq(rB.report[0].status, "falhou");
+    eq(rB.state.meta.status, "error");
+    eq(rB.state.meta.lastSuccess, prev.meta.lastSuccess, "o último sucesso continua o anterior");
+    eq(JSON.stringify(rB.state.overrides), prevOverrides, "ajustes preservados");
+    eq(JSON.stringify(rB.state.pending), prevPending, "pendências preservadas");
+  });
+
+  await testAsync("free tier auto: confere no máximo uma vez por 24 h; o botão força na hora", async () => {
+    const opts1 = fvRun({}, { cache: fvCatalog() });
+    const r1 = await freeverify.run(opts1);
+    eq(opts1.http.calls.sources, 2);
+    // logo em seguida, sem força: nem baixa nem sonda
+    const opts2 = fvRun({}, { cache: fvCatalog(null, r1.state), force: false, now: () => FV_NOW + 1000 });
+    const r2 = await freeverify.run(opts2);
+    assert(r2.skipped, "deveria pular fora do prazo");
+    eq(opts2.http.calls.sources, 0, "nenhuma requisição fora do prazo");
+    eq(r2.state.counts.checked, r1.state.counts.checked, "o estado continua o mesmo");
+    // 25 h depois volta a rodar sozinho
+    const opts3 = fvRun({}, { cache: fvCatalog(null, r1.state), force: false, now: () => FV_NOW + 25 * 3600 * 1000 });
+    await freeverify.run(opts3);
+    eq(opts3.http.calls.sources, 2, "25 h depois vence");
+    // o botão força mesmo em dia
+    const opts4 = fvRun({}, { cache: fvCatalog(null, r1.state), force: true, now: () => FV_NOW + 1000 });
+    await freeverify.run(opts4);
+    eq(opts4.http.calls.sources, 2, "force roda na hora");
   });
 }
 
