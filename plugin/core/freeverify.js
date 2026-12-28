@@ -16,9 +16,11 @@
 //      situação não mudar (mapa "resolved" no cache);
 //   4. confirmação pela chave do usuário (GOOGLE_AI_STUDIO_API_KEY / NVIDIA_API_KEY):
 //      Google = uma chamada mínima de 1 token por candidato (200/503 = gratuito,
-//      404/410 = fora do ar, 429 = inconclusivo); NVIDIA = UMA ÚNICA consulta à
-//      lista de modelos (/v1/models) serve todos os candidatos de uma vez — mais
-//      barata, decisiva e sem cair no rate limit do trial;
+//      404/410 = fora do ar, 429 = inconclusivo); NVIDIA = duas etapas, só para os
+//      candidatos: 1 consulta à lista (/v1/models) descarta os que já saíram da
+//      API e, para os que continuam listados, UMA chamada real de 1 token PROVA a
+//      gratuidade — a lista mantém ids antigos sem endpoint gratuito, então
+//      presença nela, sozinha, não prova nada;
 //   5. mudança confirmada vira AJUSTE LOCAL gravado no cache (freeVerify.overrides)
 //      e passa a valer na classificação; o freeConfig.js instalado NUNCA é reescrito;
 //      inconclusivo ou sem chave mantém a regra atual e deixa a divergência PENDENTE
@@ -315,22 +317,23 @@ function unknownReason(status) {
   return "http";
 }
 
-/** Sonda do Google: UMA chamada mínima (1 token) por candidato. */
+/** Sonda do Google: UMA chamada mínima (1 token) por candidato; a chave vai no cabeçalho, nunca na URL. */
 function googleProbeRequest(id, key) {
   return {
-    url: "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(id) + ":generateContent?key=" + encodeURIComponent(key),
+    url: "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(id) + ":generateContent",
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify({ contents: [{ parts: [{ text: "oi" }] }], generationConfig: { maxOutputTokens: 1 } }),
     timeout: PROBE_TIMEOUT,
   };
 }
 
 /**
- * Sonda da NVIDIA: UMA única consulta à lista de modelos (/v1/models) por conferência
- * serve TODOS os candidatos de uma vez — presente = gratuito (o trial da NIM cobre os
- * modelos listados), ausente = fora do ar. Bem mais barata que uma chamada por modelo
- * e não cai no rate limit nem no 400 de modelos que não são de chat.
+ * Sonda da NVIDIA, etapa 1: UMA consulta à lista de modelos (/v1/models) por
+ * conferência serve todos os candidatos de uma vez. Serve só para descartar quem
+ * JÁ SAIU da API (ausente = fora do ar, decisivo) — presença na lista NÃO prova
+ * gratuidade: a própria fonte comunitária alerta que ids antigos continuam
+ * listados sem endpoint gratuito. Quem continua listado vai para a etapa 2.
  */
 async function nvidiaModelList(http, key) {
   let resp = null;
@@ -363,15 +366,53 @@ async function nvidiaModelList(http, key) {
   return { ids: ids, status: ids ? 200 : 0 };
 }
 
+/** Sonda da NVIDIA, etapa 2: a chamada real de 1 token — é ela que PROVA a gratuidade. */
+function nvidiaChatRequest(id, key) {
+  return {
+    url: "https://integrate.api.nvidia.com/v1/chat/completions",
+    method: "POST",
+    headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+    body: JSON.stringify({ model: id, messages: [{ role: "user", content: "oi" }], max_tokens: 1 }),
+    timeout: PROBE_TIMEOUT,
+  };
+}
+
+/**
+ * Leitura da resposta da chamada real na NIM:
+ *   200/503 = gratuito comprovado (sua chave trial serviu / modelo acessível);
+ *   404/410 = fora do ar — o caso do id antigo que continua na lista /v1/models;
+ *   403     = bloqueado para a sua chave (a lista na etapa 1 provou que a chave é
+ *             válida, então o bloqueio é do modelo) = não é gratuito para você;
+ *   400     = existe e responde, mas não é um modelo de chat — o trial cobre o
+ *             modelo, então a regra fica como está;
+ *   429/401 = inconclusivo (rate limit / chave), tenta de novo na próxima.
+ */
+function nvidiaChatOutcome(status) {
+  if (status === 200 || status === 503 || status === 400) return { api: "free" };
+  if (status === 404 || status === 410 || status === 403) return { api: "unavailable" };
+  return { api: "unknown", reason: status === 429 ? "rate-limit" : status === 401 ? "auth" : "http" };
+}
+
 /** Uma confirmação por candidato, sem tentativa repetida: qualquer erro vira "inconclusivo". */
 async function probeOne(http, provider, id, key, nvList) {
   if (!key) return { api: "unknown", reason: "no-key" };
   if (provider === "nvidia") {
+    // Etapa 1: lista — descarta quem já saiu da API (decisivo, sem gastar chamada).
     if (!nvList || !nvList.ids) {
       const st = nvList ? nvList.status : 0;
       return { api: "unknown", reason: st ? unknownReason(st) : "net" };
     }
-    return nvList.ids.has(id) ? { api: "free", status: 200 } : { api: "unavailable", status: 404 };
+    if (!nvList.ids.has(id)) return { api: "unavailable", status: 404 };
+    // Etapa 2: continua listado — a prova de gratuidade é uma chamada real.
+    let resp = null;
+    try {
+      resp = await http.FetchAsync(nvidiaChatRequest(id, key));
+    } catch (e) {
+      return { api: "unknown", reason: "net" };
+    }
+    const status = resp && resp.status ? resp.status : 0;
+    if (!status) return { api: "unknown", reason: "net" };
+    return Object.assign({ status: status }, nvidiaChatOutcome(status));
   }
   let resp = null;
   try {
@@ -608,7 +649,8 @@ async function run(opts) {
 
   const withKey = candidates.filter((c) => keyFor[c.provider]);
   const noKeyCands = candidates.filter((c) => !keyFor[c.provider]);
-  // NVIDIA: uma única consulta à lista de modelos serve todos os candidatos de uma vez.
+  // NVIDIA: uma consulta à lista descarta os que já saíram; quem continua listado
+  // prova a gratuidade na chamada real de 1 token (dentro do pool, abaixo).
   let nvList = null;
   if (withKey.some((c) => c.provider === "nvidia")) nvList = await nvidiaModelList(opts.http, keyFor.nvidia);
   const probeResults = await runPool(withKey, PROBE_CONCURRENCY, (c) => probeOne(opts.http, c.provider, c.id, keyFor[c.provider], c.provider === "nvidia" ? nvList : null));
@@ -703,6 +745,8 @@ module.exports = {
   diffCandidates,
   interpretStatus,
   googleProbeRequest,
+  nvidiaChatRequest,
+  nvidiaChatOutcome,
   nvidiaModelList,
   probeOne,
   decide,

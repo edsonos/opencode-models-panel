@@ -368,6 +368,16 @@ test("free tier auto: a visão avisa quando a conferência está vencida ou há 
   eq(fv.viewState(fresh, now + 25 * 3600 * 1000).stale, true, "25 h depois vence");
 });
 
+test("free tier auto: chave vai no cabeçalho, nunca na URL da sonda", () => {
+  const g = fv.googleProbeRequest("gemini-x", "AIzaSEGREDO");
+  assert(g.url.indexOf("SEGREDO") < 0, "a chave do Google não pode estar na URL (URL vaza em log)");
+  assert(g.url.indexOf("key=") < 0, "sem query ?key= na sonda do Google");
+  eq(g.headers["x-goog-api-key"], "AIzaSEGREDO", "a chave do Google vai no cabeçalho x-goog-api-key");
+  const nv = fv.nvidiaChatRequest("nvidia/x", "nvapi-SEGREDO");
+  assert(nv.url.indexOf("SEGREDO") < 0, "a chave da NVIDIA não pode estar na URL");
+  assert(nv.headers.authorization.indexOf("nvapi-SEGREDO") >= 0, "a chave da NVIDIA vai no Bearer");
+});
+
 // ---------------------------------------------------------------------------
 // 2. Preço e custo
 // ---------------------------------------------------------------------------
@@ -1855,6 +1865,15 @@ function fvHttp(plan) {
         const st = plan.google && plan.google[id] != null ? plan.google[id] : 200;
         return resp({}, st);
       }
+      if (url.includes("chat/completions")) {
+        let model = "?";
+        try {
+          model = JSON.parse(req.body).model;
+        } catch (e) {}
+        calls.probes.push("nvidia:" + model);
+        const st = plan.nvidiaChat && plan.nvidiaChat[model] != null ? plan.nvidiaChat[model] : 200;
+        return resp({}, st);
+      }
       if (url.includes("integrate.api.nvidia.com")) {
         calls.probes.push("nvidia:list");
         const st = plan.nvidiaList != null ? plan.nvidiaList : 200;
@@ -2207,20 +2226,21 @@ async function runTestsAsync() {
     eq(rE.state.overrides.google.addFree.includes("gemini-4-neon"), true, "o ajuste confirmado continua valendo");
   });
 
-  await testAsync("free tier auto: NVIDIA confirma pela LISTA de modelos — uma consulta para todos os candidatos", async () => {
+  await testAsync("free tier auto: NVIDIA em duas etapas — lista descarta os que saíram; chamada real prova a gratuidade", async () => {
     const nano = "nvidia/nemotron-3-nano";
-    // (a) discordância (Free-LLM lista, AFAC não): a lista da NIM confirma gratuito
+    // (a) discordância (Free-LLM lista, AFAC não): lista + chamada real de 1 token
     const planA = { ids: { google: FV_G_BASE, nvidia: FV_N_BASE.concat(nano) }, afacIds: { google: FV_G_BASE, nvidia: FV_N_BASE } };
     const optsA = fvRun(planA, { cache: fvCatalog(null, null, [nano]) });
     const rA = await freeverify.run(optsA);
-    eq(optsA.http.calls.probes, ["nvidia:list"], "uma única consulta à lista da NIM");
-    eq(rA.state.pending.length, 0, "presente na lista = gratuito confirmado");
+    eq(optsA.http.calls.probes, ["nvidia:list", "nvidia:" + nano], "uma consulta à lista + a chamada real do candidato");
+    eq(rA.state.pending.length, 0, "presente na lista E a chamada serviu = gratuito confirmado de verdade");
     eq(rA.state.counts.changed, 0, "a regra all já dizia gratuito: nenhum ajuste");
     assert(rA.state.warnings.some((w) => w.code === "sources-disagree"), "registra a discordância das listas");
-    // (b) a NIM removeu o modelo (sumiu da lista): confirmado fora do ar vira ajuste
+    // (b) sumiu da lista da NIM: descartado na etapa 1, sem gastar chamada real
     const planB = { ids: { google: FV_G_BASE, nvidia: FV_N_BASE }, nvidiaIds: [] };
     const optsB = fvRun(planB, { cache: fvCatalog(null, rA.state, [nano]), now: () => FV_NOW + 3600 * 1000 });
     const rB = await freeverify.run(optsB);
+    eq(optsB.http.calls.probes, ["nvidia:list"], "ausente da lista = fora do ar, sem chamada");
     assert(rB.state.overrides.nvidia.removeFree.includes(nano), "saiu da lista da NIM: removeFree");
     assert(rB.state.overrides.nvidia.addUnavailable.includes(nano), "e fica marcado como indisponível");
     eq(rB.state.pending.length, 0, "confirmado: nada pendente");
@@ -2233,6 +2253,41 @@ async function runTestsAsync() {
     const rC = await freeverify.run(optsC);
     eq(rC.state.pending.length, 1);
     eq(rC.state.pending[0].reason, "rate-limit");
+  });
+
+  await testAsync("free tier auto: NVIDIA listado mas MORTO (id antigo na lista) é revelado pela chamada real", async () => {
+    const riva = "nvidia/riva-translate-4b";
+    // 1ª conferência: as fontes listam o riva — regra em dia, nada a sondar
+    const opts1 = fvRun({ ids: { google: FV_G_BASE, nvidia: FV_N_BASE.concat(riva) } }, { cache: fvCatalog(null, null, [riva]) });
+    const r1 = await freeverify.run(opts1);
+    eq(opts1.http.calls.probes.length, 0);
+    // 2ª: a fonte removeu o riva, mas ele CONTINUA na lista /v1/models (id antigo) —
+    //     presença na lista não prova gratuidade; a chamada real revela o 404.
+    const plan2 = { ids: { google: FV_G_BASE, nvidia: FV_N_BASE }, nvidiaIds: FV_N_BASE.concat(riva), nvidiaChat: {} };
+    plan2.nvidiaChat[riva] = 404;
+    const opts2 = fvRun(plan2, { cache: fvCatalog(null, r1.state, [riva]), now: () => FV_NOW + 3600 * 1000 });
+    const r2 = await freeverify.run(opts2);
+    eq(opts2.http.calls.probes, ["nvidia:list", "nvidia:" + riva], "lista primeiro, chamada real depois");
+    assert(r2.state.overrides.nvidia.removeFree.includes(riva), "listado mas morto: NÃO é gratuito");
+    assert(r2.state.overrides.nvidia.addUnavailable.includes(riva), "e fica marcado como indisponível");
+    eq(r2.state.pending.length, 0);
+    // 3ª: modelo que existe mas não é de chat (400): o trial cobre — a regra fica
+    const titan = "nvidia/cosmos-reason2-8b";
+    const plan3 = { ids: { google: FV_G_BASE, nvidia: FV_N_BASE.concat(titan) }, afacIds: { google: FV_G_BASE, nvidia: FV_N_BASE }, nvidiaChat: {} };
+    plan3.nvidiaChat[titan] = 400;
+    const opts3 = fvRun(plan3, { cache: fvCatalog(null, r2.state, [titan]), now: () => FV_NOW + 2 * 3600 * 1000 });
+    const r3 = await freeverify.run(opts3);
+    eq(opts3.http.calls.probes, ["nvidia:list", "nvidia:" + titan]);
+    eq(r3.state.pending.length, 0, "400 = existe e responde, só não é de chat: confirmado");
+    eq(r3.state.overrides.nvidia.removeFree.includes(titan), false, "o 400 não tira o modelo das regras free");
+    assert(r3.state.overrides.nvidia.removeFree.includes(riva), "o riva (morto da 2ª etapa) continua removido");
+    // 4ª: bloqueado para a sua chave (403 com a lista funcionando): não é gratuito
+    const plan4 = { ids: { google: FV_G_BASE, nvidia: FV_N_BASE }, nvidiaIds: FV_N_BASE.concat(titan), nvidiaChat: {} };
+    plan4.nvidiaChat[titan] = 403;
+    const opts4 = fvRun(plan4, { cache: fvCatalog(null, r3.state, [titan]), now: () => FV_NOW + 3 * 3600 * 1000 });
+    const r4 = await freeverify.run(opts4);
+    assert(r4.state.overrides.nvidia.removeFree.includes(titan), "403 com chave válida = bloqueado: sai das regras");
+    eq(r4.state.pending.length, 0);
   });
 
   await testAsync("free tier auto: fonte cai usa a outra; as duas caem e mantêm o estado anterior", async () => {

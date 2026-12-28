@@ -2,18 +2,18 @@
 
 [English](README.md) | **[Português (Brasil)](README.pt-BR.md)**
 
-**Versão atual: 1.8.0** — [todas as versões](https://github.com/edsonos/opencode-models-panel/releases)
+**Versão atual: 1.8.1** — [todas as versões](https://github.com/edsonos/opencode-models-panel/releases)
 
 Um painel para a barra lateral do **OpenCode Desktop** para consultar, comparar e escolher os modelos de IA **que você realmente pode usar** — os do seu próprio catálogo conectado do OpenCode — enriquecidos com preço público, janela de contexto, capacidades e benchmarks.
 
 ![Painel Modelos em português](docs/screenshots/pt-list.png)
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.8.0-8a5cf6)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.8.1-8a5cf6)
 [![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-blue.svg)](LICENSE)
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-2ea043)
-![Testes](https://img.shields.io/badge/testes-85%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-87%20passando-brightgreen)
 
 ## Por quê
 
@@ -31,7 +31,7 @@ E responde **só para modelos que você pode usar de verdade**: o universo do pa
 - **Só o seu catálogo** — a lista vem do servidor do seu OpenCode (`/api/model`), igual ao seletor do app. Artificial Analysis, LMArena, OpenRouter e models.dev nunca adicionam modelos; só enriquecem os que você tem.
 - **Categorias claras** — abas **Novos / Todos / Gratuitos / Pagos por uso / Assinatura-plano / Conectados / Favoritos** (as que ficam sem modelos somem da barra), com selos `NOVO` (lançamentos dos últimos 15 dias), `GRATUITO`, `PAGO POR USO`, `ASSINATURA/PLANO` e `ROTEADOR · PREÇO VARIÁVEL`.
 - **Um cartão por família de modelo** — o mesmo modelo com oferta grátis e paga, ou em vários provedores (OpenRouter, OpenCode, NVIDIA…), vira um único cartão com seletor **Ofertas**: preço, limites, id e nota seguem sempre a oferta escolhida. No gratuito, os limites ficam no quadro lateral e o preço zero aparece discretamente no rodapé do cartão.
-- **Grátis de verdade (free tier)** — além do preço zero do catálogo, uma regra manual revisada (`plugin/manual/freeConfig.js`) marca como `GRATUITO` os modelos que são gratuitos no free tier do provedor: **todos os do NVIDIA NIM** (trial por rate limit) e a lista explícita do **Google AI Studio** (Flash, Flash-Lite, Helium, Hydrogen, Gemma…), cada um com a nota dos seus limites. O preço listado continua visível como referência da API paga. **Verificação automática**: uma vez por dia (e em **Atualizar dados**) as regras são comparadas com duas listas públicas ([Free-LLM](https://github.com/nejib1/Free-LLM) e [awesome-free-ai-coding](https://github.com/mvalentsev/awesome-free-ai-coding), ambas MIT); só o que mudou é confirmado com as suas chaves (`GOOGLE_AI_STUDIO_API_KEY` / `NVIDIA_API_KEY` — uma chamada de 1 token no Google, uma única consulta à lista de modelos na NVIDIA) e confirmado vira ajuste local salvo no cache — o `freeConfig.js` nunca é reescrito. Um modelo só conta como "saiu" se a fonte o listava na conferência anterior (as listas são curadas), e o que já foi confirmado uma vez não é sondado de novo enquanto nada mudar. Sem chave ou com resposta inconclusiva, a regra atual é mantida e o botão **Atualizar dados** ganha um ponto de aviso piscando — que some assim que a confirmação é concluída.
+- **Grátis de verdade (free tier)** — além do preço zero do catálogo, uma regra manual revisada (`plugin/manual/freeConfig.js`) marca como `GRATUITO` os modelos que são gratuitos no free tier do provedor: **todos os do NVIDIA NIM** (trial por rate limit) e a lista explícita do **Google AI Studio** (Flash, Flash-Lite, Helium, Hydrogen, Gemma…), cada um com a nota dos seus limites. O preço listado continua visível como referência da API paga. **Verificação automática**: uma vez por dia (e em **Atualizar dados**) as regras são comparadas com duas listas públicas ([Free-LLM](https://github.com/nejib1/Free-LLM) e [awesome-free-ai-coding](https://github.com/mvalentsev/awesome-free-ai-coding), ambas MIT); só o que mudou é confirmado com as suas chaves (`GOOGLE_AI_STUDIO_API_KEY` / `NVIDIA_API_KEY` — uma chamada real de 1 token por candidato prova o free tier; na NVIDIA a lista `/v1/models` só descarta os que já saíram da API, porque presença nela não prova gratuidade) e confirmado vira ajuste local salvo no cache — o `freeConfig.js` nunca é reescrito. Um modelo só conta como "saiu" se a fonte o listava na conferência anterior (as listas são curadas), e o que já foi confirmado uma vez não é sondado de novo enquanto nada mudar. Sem chave ou com resposta inconclusiva, a regra atual é mantida e o botão **Atualizar dados** ganha um ponto de aviso piscando — que some assim que a confirmação é concluída.
 - **Custo em cenários reais** — quatro predefinições (conversa curta, artigo ou relatório, documento longo, sessão longa de código) com **tokens de entrada/saída ajustáveis**, faixas de preço por contexto aplicadas automaticamente, US$ **e** valor aproximado em reais com cotação manual.
 - **Encaixe no cenário** — cada cartão mostra `VIÁVEL / LIMITADO / INVIÁVEL / LIMITES ?` comparando entrada + saída do cenário com a janela de contexto e o limite de saída máxima. Inviáveis saem da recomendação e da fronteira eficiente **daquele cenário**, mas continuam na listagem, nas outras ordenações e nos detalhes; limites desconhecidos são informados, nunca presumidos.
 - **Confiança da evidência** — `alta / moderada / baixa / não informada` a partir da amostra que a fonte realmente publica (votos/sessões da LMArena) e da idade da medição. É uma **heurística declarada**, exibida ao lado dos benchmarks: o painel nunca inventa amostra, intervalo de confiança ou precisão.
@@ -136,7 +136,7 @@ Desligue em **Configurações › Plugins**, ou remova a entrada da lista `plugi
 ## Desenvolvimento
 
 ```bash
-node tests/run-tests.js   # 85 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, verificação automática de free tier, render da interface)
+node tests/run-tests.js   # 87 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, verificação automática de free tier, render da interface)
 node tests/smoke.js       # revisão completa sobre o cache local real: todos os perfis × ordenações × cenários
 ```
 
