@@ -129,10 +129,12 @@ timed("perfis x ordenações x cenários", () => {
         combos++;
       }
       // abas
-      for (const tab of ["todos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos"]) {
+      const nowTs = Date.now();
+      for (const tab of ["todos", "novos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos"]) {
         const favs = view.models.slice(0, 3).map((m) => m.key);
-        const filtered = uiMod.byTab(view.models, tab, favs);
+        const filtered = uiMod.byTab(view.models, tab, favs, nowTs);
         for (const m of filtered) {
+          if (tab === "novos" && !uiMod.isNewModel(m, nowTs)) problem("aba novos com modelo fora da janela: " + m.key);
           if (tab === "gratuitos" && m.className !== "free") problem("aba gratuitos com " + m.className);
           if (tab === "pagos" && m.className !== "paid") problem("aba pagos com " + m.className);
           if (tab === "assinatura" && m.className !== "plan") problem("aba assinatura com " + m.className);

@@ -28,15 +28,15 @@ Hoje (26/12/2026) os índices de código e agente da AA vêm nulos na API v2 gra
 | Perfil | Pesos |
 | --- | --- |
 | Equilíbrio geral | geral 100% |
-| Escrita criativa | escrita 70% + geral 30% |
-| Revisão literária pesada | escrita 45% + documentos 25% + geral 30% |
-| Artigo/Substack | escrita 55% + geral 25% + documentos 20% |
-| Código e vibe coding | código 90% + geral 10% |
+| Redação de textos | escrita 70% + geral 30% |
+| Programação | código 90% + geral 10% |
 | Agente no projeto | agente 75% + código 25% |
 | Pesquisa e documentos longos | documentos 60% + geral 40% |
 | Tarefa rápida e barata | geral 100% (a recomendação é que passa a pesar a economia em 50%) |
 
 **Qualidade do perfil** = média ponderada das dimensões disponíveis (pesos renormalizados).
+
+> Perfis antigos removidos da lista pública — *Revisão literária pesada* e *Artigo/Substack* — continuam válidos nas preferências salvas, apontando para **Redação de textos**.
 
 ## 4. Custo no cenário
 
@@ -45,8 +45,8 @@ Cenários padrão (tokens de entrada / saída, ajustáveis):
 | Cenário | Entrada | Saída |
 | --- | --- | --- |
 | Conversa curta | 2.000 | 500 |
-| Revisão de artigo | 20.000 | 4.000 |
-| Revisão pesada de conto | 60.000 | 12.000 |
+| Artigo ou relatório | 20.000 | 4.000 |
+| Documento longo | 60.000 | 12.000 |
 | Sessão longa de código | 400.000 | 80.000 |
 
 - Preço em US$ por 1 milhão de tokens; a faixa de contexto é escolhida pelo **total de tokens de entrada** (ex.: acima de 272 mil tokens vale a 2ª faixa).
@@ -122,6 +122,7 @@ Entre os modelos filtrados com nota e custo numérico (gratuito = US$ 0, pago = 
 | Desempenho | maior `qualidade do perfil` |
 | Custo-benefício | maior `custo-benefício` |
 | Menor custo | gratuitos, depois assinatura, depois pagos por custo crescente, roteadores por último |
+| Mais recente | maior data de lançamento do catálogo; sem data vai para o fim |
 | Contexto | maior janela de contexto |
 | Velocidade | maior `mean_output_tokens_per_second` da AA; sem dado vai para o fim |
 

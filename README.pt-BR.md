@@ -2,18 +2,18 @@
 
 [English](README.md) | **[Português (Brasil)](README.pt-BR.md)**
 
-**Versão atual: 1.6.1** — [todas as versões](https://github.com/edsonos/opencode-models-panel/releases)
+**Versão atual: 1.7.0** — [todas as versões](https://github.com/edsonos/opencode-models-panel/releases)
 
 Um painel para a barra lateral do **OpenCode Desktop** para consultar, comparar e escolher os modelos de IA **que você realmente pode usar** — os do seu próprio catálogo conectado do OpenCode — enriquecidos com preço público, janela de contexto, capacidades e benchmarks.
 
 ![Painel Modelos em português](docs/screenshots/pt-list.png)
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.6.1-8a5cf6)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.7.0-8a5cf6)
 [![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-blue.svg)](LICENSE)
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-2ea043)
-![Testes](https://img.shields.io/badge/testes-68%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-71%20passando-brightgreen)
 
 ## Por quê
 
@@ -29,15 +29,16 @@ E responde **só para modelos que você pode usar de verdade**: o universo do pa
 
 - **Entrada na barra lateral + painel** — clique em **Modelos** na lateral (também no menu `+` e na paleta de comandos). Sem comandos obrigatórios. Na tela de nova conversa (sem sessão roteada, onde os painéis não conseguem abrir), o mesmo conteúdo abre num diálogo modal.
 - **Só o seu catálogo** — a lista vem do servidor do seu OpenCode (`/api/model`), igual ao seletor do app. Artificial Analysis, LMArena, OpenRouter e models.dev nunca adicionam modelos; só enriquecem os que você tem.
-- **Categorias claras** — abas **Todos / Gratuitos / Pagos por uso / Assinatura-plano / Conectados / Favoritos**, com selos `GRATUITO`, `PAGO POR USO`, `ASSINATURA/PLANO` e `ROTEADOR · PREÇO VARIÁVEL`.
+- **Categorias claras** — abas **Novos / Todos / Gratuitos / Pagos por uso / Assinatura-plano / Conectados / Favoritos** (as que ficam sem modelos somem da barra), com selos `NOVO` (lançamentos dos últimos 15 dias), `GRATUITO`, `PAGO POR USO`, `ASSINATURA/PLANO` e `ROTEADOR · PREÇO VARIÁVEL`.
 - **Um cartão por família de modelo** — o mesmo modelo com oferta grátis e paga, ou em vários provedores (OpenRouter, OpenCode, NVIDIA…), vira um único cartão com seletor **Ofertas**: preço, limites, id e nota seguem sempre a oferta escolhida. No gratuito, os limites ficam no quadro lateral e o preço zero aparece discretamente no rodapé do cartão.
 - **Grátis de verdade (free tier)** — além do preço zero do catálogo, uma regra manual revisada (`plugin/manual/freeConfig.js`) marca como `GRATUITO` os modelos que são gratuitos no free tier do provedor: **todos os do NVIDIA NIM** (trial por rate limit) e a lista explícita do **Google AI Studio** (Flash, Flash-Lite, Helium, Hydrogen, Gemma…), cada um com a nota dos seus limites. O preço listado continua visível como referência da API paga.
-- **Custo em cenários reais** — quatro predefinições (conversa curta, revisão de artigo, revisão pesada de conto, sessão longa de código) com **tokens de entrada/saída ajustáveis**, faixas de preço por contexto aplicadas automaticamente, US$ **e** valor aproximado em reais com cotação manual.
+- **Custo em cenários reais** — quatro predefinições (conversa curta, artigo ou relatório, documento longo, sessão longa de código) com **tokens de entrada/saída ajustáveis**, faixas de preço por contexto aplicadas automaticamente, US$ **e** valor aproximado em reais com cotação manual.
 - **Encaixe no cenário** — cada cartão mostra `VIÁVEL / LIMITADO / INVIÁVEL / LIMITES ?` comparando entrada + saída do cenário com a janela de contexto e o limite de saída máxima. Inviáveis saem da recomendação e da fronteira eficiente **daquele cenário**, mas continuam na listagem, nas outras ordenações e nos detalhes; limites desconhecidos são informados, nunca presumidos.
 - **Confiança da evidência** — `alta / moderada / baixa / não informada` a partir da amostra que a fonte realmente publica (votos/sessões da LMArena) e da idade da medição. É uma **heurística declarada**, exibida ao lado dos benchmarks: o painel nunca inventa amostra, intervalo de confiança ou precisão.
 - **Preço com origem** — precedência *catálogo do OpenCode → OpenRouter → models.dev* (somente pelo mesmo id, nunca por nome parecido), origem visível no cartão/detalhe e aviso quando duas fontes divergem. Preço zero real, preço desconhecido e preço variável de roteador continuam três coisas diferentes.
 - **Benchmarks com fonte e data** — as notas 0–100 são percentis dentro de cada fonte, nunca inventadas. Modelos sem correspondência confiável mostram "Sem benchmark".
-- **8 perfis × 6 ordenações** — escrita criativa, revisão literária pesada, artigo/Substack, código e vibe coding, agente no projeto, pesquisa e documentos longos, tarefa rápida e barata… ordenando por Recomendado, Desempenho, Custo-benefício, Menor custo, Contexto ou Velocidade.
+- **6 perfis × 7 ordenações** — redação de textos, programação, agente no projeto, pesquisa e documentos longos, tarefa rápida e barata (mais o equilíbrio geral)… ordenando por Recomendado, Desempenho, Custo-benefício, Menor custo, Mais recente, Contexto ou Velocidade.
+- **Menus que crescem com o conteúdo** — os cinco seletores do painel (Provedor, Perfil, Ordenar, Cenário e Contexto mínimo) abrem como menus próprios com **todas as opções visíveis de uma vez**, sem rolagem; só uma lista enorme ganha altura limitada.
 - **Recomendado com motivo** — cada cartão explica em uma linha por que está ali, e a fórmula completa está a um clique (Critérios / Ajuda).
 - **Fronteira eficiente** — modelos que ninguém supera em qualidade e custo ganham selo e lista nos Critérios.
 - **Comparação de 2–3 modelos** lado a lado, com mini barras de nota.
@@ -61,7 +62,7 @@ E responde **só para modelos que você pode usar de verdade**: o universo do pa
 
 1. Cada número bruto vira um **percentil (0–100) dentro da própria fonte** — posição de Elo na LMArena, índice de inteligência na Artificial Analysis.
 2. Os percentis se combinam em cinco dimensões: **geral, escrita, código, agente e documentos** (pesos renormalizados sobre as fontes disponíveis para cada modelo).
-3. Os perfis ponderam as dimensões (ex.: *Escrita criativa* = 70% escrita + 30% geral).
+3. Os perfis ponderam as dimensões (ex.: *Redação de textos* = 70% escrita + 30% geral).
 4. **Recomendado** = 80% qualidade do perfil + 20% economia (50% + 50% em *Tarefa rápida e barata*). A economia favorece gratuitos e pagos baratos, usando a mediana dos custos pagos no seu cenário.
 5. **Custo-benefício** = qualidade ÷ (1 + custo ÷ mediana) para pagos; gratuitos e assinatura não são penalizados.
 6. A **fronteira eficiente** destaca os modelos que ninguém domina em custo + qualidade.
@@ -132,7 +133,7 @@ Desligue em **Configurações › Plugins**, ou remova a entrada da lista `plugi
 ## Desenvolvimento
 
 ```bash
-node tests/run-tests.js   # 68 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, render da interface)
+node tests/run-tests.js   # 71 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, render da interface)
 node tests/smoke.js       # revisão completa sobre o cache local real: todos os perfis × ordenações × cenários
 ```
 

@@ -26,25 +26,13 @@ const PROFILES = [
   },
   {
     id: "escrita",
-    label: "Escrita criativa",
+    label: "Redação de textos",
     weights: { writing: 0.7, general: 0.3 },
     text: "70% escrita criativa (LMArena) + 30% qualidade geral.",
   },
   {
-    id: "revisao",
-    label: "Revisão literária pesada",
-    weights: { writing: 0.45, documents: 0.25, general: 0.3 },
-    text: "45% escrita criativa + 25% documentos longos + 30% qualidade geral.",
-  },
-  {
-    id: "artigo",
-    label: "Artigo/Substack",
-    weights: { writing: 0.55, general: 0.25, documents: 0.2 },
-    text: "55% escrita criativa + 25% qualidade geral + 20% documentos longos.",
-  },
-  {
     id: "codigo",
-    label: "Código e vibe coding",
+    label: "Programação",
     weights: { coding: 0.9, general: 0.1 },
     text: "90% código/agente + 10% qualidade geral.",
   },
@@ -73,6 +61,7 @@ const SORTS = [
   { id: "desempenho", label: "Desempenho", help: "Maior nota de qualidade do perfil ativo." },
   { id: "custo-beneficio", label: "Custo-benefício", help: "Qualidade dividida pelo custo no cenário (gratuitos não são penalizados)." },
   { id: "custo", label: "Menor custo", help: "Menor custo total no cenário escolhido." },
+  { id: "recente", label: "Mais recente", help: "Lançamentos mais recentes primeiro, pela data do catálogo; sem data vão para o fim." },
   { id: "contexto", label: "Contexto", help: "Maior janela de contexto." },
   { id: "velocidade", label: "Velocidade", help: "Média de tokens de saída por segundo da Artificial Analysis." },
 ];
@@ -260,6 +249,19 @@ function sortModels(models, sortId, evaluation) {
       if (ca == null) return 1;
       if (cb == null) return -1;
       if (cb !== ca) return cb - ca;
+      return byName(a, b);
+    });
+    return list;
+  }
+  if (sortId === "recente") {
+    // Mais recente primeiro pela data do catálogo; quem não tem data vai para o fim.
+    list.sort((a, b) => {
+      const ra = a.released != null ? a.released : null;
+      const rb = b.released != null ? b.released : null;
+      if (ra == null && rb == null) return byName(a, b);
+      if (ra == null) return 1;
+      if (rb == null) return -1;
+      if (rb !== ra) return rb - ra;
       return byName(a, b);
     });
     return list;

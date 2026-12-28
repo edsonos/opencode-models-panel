@@ -47,8 +47,8 @@ const DEFAULT_PREFS = {
   filters: { provider: "all", minContext: 0, tools: false, vision: false },
 };
 
-const TAB_IDS = ["todos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos"];
-const SORT_IDS = ["recomendado", "desempenho", "custo-beneficio", "custo", "contexto", "velocidade"];
+const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos"];
+const SORT_IDS = ["recomendado", "desempenho", "custo-beneficio", "custo", "recente", "contexto", "velocidade"];
 
 function clampNum(value, min, max, fallback) {
   const n = Number(value);
@@ -62,6 +62,10 @@ function normalizePrefs(raw) {
   p.filters = Object.assign({}, DEFAULT_PREFS.filters, src.filters && typeof src.filters === "object" ? src.filters : {});
   p.fav = Array.isArray(src.fav) ? src.fav.filter((x) => typeof x === "string") : [];
   p.cmp = Array.isArray(src.cmp) ? src.cmp.filter((x) => typeof x === "string").slice(0, 3) : [];
+  // Perfis antigos removidos (revisão literária pesada, artigo/Substack) continuam
+  // válidos apontando para o perfil de redação mais próximo; o resto cai no geral.
+  const PROFILE_ALIAS = { revisao: "escrita", artigo: "escrita" };
+  if (PROFILE_ALIAS[p.profile]) p.profile = PROFILE_ALIAS[p.profile];
   if (!PROFILES.some((x) => x.id === p.profile)) p.profile = "geral";
   if (!SCENARIOS.some((x) => x.id === p.scenario)) p.scenario = "codigo";
   if (!TAB_IDS.includes(p.tab)) p.tab = "todos";
@@ -107,6 +111,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const Secrets = svc("Secrets");
   const Http = svc("Http");
   const Dialog = svc("Dialog");
+  const Popover = svc("Popover");
   const Composer = svc("Composer");
   const Sessions = svc("Sessions");
   const Toast = svc("Toast");
@@ -631,6 +636,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     },
     now: () => Date.now(),
+    popover: Popover,
   };
 
   try {
@@ -725,6 +731,23 @@ module.exports = plugin.defineWindow((ctx) => {
     size: "x-large",
     render: (v) => panelView.renderPanel(v, env),
   });
+
+  // Um popover por seletor (Provedor, Perfil, Ordenar, Cenário e Contexto mínimo):
+  // o conteúdo vem do gatilho no `data` e a altura nasce do próprio conteúdo, então
+  // o menu abre com todas as opções visíveis, sem a rolagem do select nativo.
+  try {
+    if (Popover && typeof ctx.AddPopover === "function") {
+      for (const kind of panelView.PICKER_KINDS) {
+        ctx.AddPopover({
+          id: panelView.pickerId(kind),
+          title: panelView.pickerTitle(regStrings, kind),
+          render: (v, props) => panelView.renderPicker(ui, props && props.data, env),
+        });
+      }
+    }
+  } catch (e) {
+    plog("não consegui registrar os menus dos seletores: " + String((e && e.message) || e));
+  }
 
   ctx.AddCommand({
     id: "abrir",

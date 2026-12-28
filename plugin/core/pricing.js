@@ -7,8 +7,8 @@ const { numOrNull } = require("./util.js");
 
 const SCENARIOS = [
   { id: "conversa", label: "Conversa curta", input: 2000, output: 500 },
-  { id: "artigo", label: "Revisão de artigo", input: 20000, output: 4000 },
-  { id: "conto", label: "Revisão pesada de conto", input: 60000, output: 12000 },
+  { id: "artigo", label: "Artigo ou relatório", input: 20000, output: 4000 },
+  { id: "conto", label: "Documento longo", input: 60000, output: 12000 },
   { id: "codigo", label: "Sessão longa de código", input: 400000, output: 80000 },
 ];
 

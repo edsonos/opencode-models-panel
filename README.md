@@ -2,18 +2,18 @@
 
 **[English](README.md)** | [Português (Brasil)](README.pt-BR.md)
 
-**Current version: 1.6.1** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
+**Current version: 1.7.0** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
 
 A sidebar panel for **OpenCode Desktop** that lets you browse, compare and pick the AI models **you can actually use** — the ones in your own OpenCode connected catalog — enriched with public pricing, context window, capabilities and benchmark data.
 
 ![Models panel in English](docs/screenshots/en-list.png)
 
-![Version](https://img.shields.io/badge/version-1.6.1-8a5cf6)
+![Version](https://img.shields.io/badge/version-1.7.0-8a5cf6)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
-![Tests](https://img.shields.io/badge/tests-68%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-71%20passing-brightgreen)
 ![Contract](https://img.shields.io/badge/GUI%20contract-1.22%2B-8a5cf6)
 
 ## Why
@@ -30,15 +30,16 @@ And it answers those questions **only for models you can actually use**: the pan
 
 - **Sidebar entry + panel** — click **Models** in the sidebar (also in the `+` menu and the command palette). No commands required. On the new-conversation screen (no session routed yet, where panels cannot open) the same content opens in a modal dialog instead.
 - **Your catalog only** — the list comes from your OpenCode server (`/api/model`), exactly like the app's own model picker. Artificial Analysis, LMArena, OpenRouter and models.dev never add models, they only enrich the ones you have.
-- **Clear categories** — tabs for **All / Free / Pay per use / Subscription-plan / Connected / Favorites**, with badges for `FREE`, `PAY PER USE`, `SUBSCRIPTION/PLAN` and `ROUTER · VARIABLE PRICE`.
+- **Clear categories** — tabs for **New / All / Free / Pay per use / Subscription-plan / Connected / Favorites** (tabs that run out of models disappear from the bar), with badges for `NEW` (releases from the last 15 days), `FREE`, `PAY PER USE`, `SUBSCRIPTION/PLAN` and `ROUTER · VARIABLE PRICE`.
 - **One card per model family** — the same model offered free and paid, or across several providers (OpenRouter, OpenCode, NVIDIA…), becomes a single card with an **Offers** selector: price, limits, id and score always follow the chosen offer. A free model shows its limits in the side box and the zero price quietly in the card's footer.
 - **Genuinely free (free tier)** — besides the catalog's zero price, a reviewed manual rule (`plugin/manual/freeConfig.js`) marks as `FREE` the models that are free on the provider's free tier: **all NVIDIA NIM models** (trial by rate limit) and the explicit **Google AI Studio** list (Flash, Flash-Lite, Helium, Hydrogen, Gemma…), each with a note about its limits. The listed price stays visible as the paid API reference.
-- **Cost in real scenarios** — four presets (short chat, article review, heavy story review, long coding session) with **adjustable input/output tokens**, multi-tier pricing applied automatically, USD **and** an approximate BRL value with a manual exchange rate.
+- **Cost in real scenarios** — four presets (short chat, article or report, long document, long coding session) with **adjustable input/output tokens**, multi-tier pricing applied automatically, USD **and** an approximate BRL value with a manual exchange rate.
 - **Scenario fit** — every card shows `VIABLE / LIMITED / INFEASIBLE / LIMITS ?` by checking the scenario's input **plus** output against the context window and the max output limit. Infeasible models leave the recommendation and the efficient frontier *for that scenario* but stay in the list, in the other sortings and in the details; unknown limits are reported, never assumed to fit.
 - **Evidence confidence** — `high / medium / low / not informed` from the sample the source actually publishes (LMArena votes/sessions) and the age of the measurement. It is a **declared heuristic**, shown next to every benchmark: the panel never invents a sample, a confidence interval or a precision.
 - **Price with an origin** — precedence *OpenCode catalog → OpenRouter → models.dev* (same id only, never by similar name), the origin shown on the card/detail, and a warning whenever two sources disagree. A real zero price, an unknown price and a router's variable price stay three different things.
 - **Benchmarks with sources and dates** — scores are 0–100 percentiles inside each source, never invented. Models without a reliable match show "No benchmark" instead of a made-up grade.
-- **8 profiles × 6 sortings** — creative writing, heavy literary review, article/Substack, code & vibe coding, project agent, research & long docs, quick & cheap task… sorted by Recommended, Performance, Cost-benefit, Lowest cost, Context or Speed.
+- **6 profiles × 7 sortings** — text writing, coding, project agent, research & long docs, quick & cheap task (plus balanced)… sorted by Recommended, Performance, Cost-benefit, Lowest cost, Newest, Context or Speed.
+- **Menus that fit their content** — the panel's five selectors (Provider, Profile, Sort, Cost scenario and Minimum context) open as their own menus with **every option visible at once**, no scrolling; only a very long list gets a capped height.
 - **Recommended with a reason** — each card explains in one line why it ranks where it does, and the full formula is one click away (Criteria / Help).
 - **Efficient frontier** — models nobody beats on both quality and cost get a badge and are listed in the Criteria panel.
 - **Compare 2–3 models** side by side, with mini score bars.
@@ -62,7 +63,7 @@ And it answers those questions **only for models you can actually use**: the pan
 
 1. Every raw number becomes a **percentile (0–100) inside its own source** — Elo position on LMArena categories, intelligence index on Artificial Analysis.
 2. Percentiles combine into five dimensions: **general, writing, code, agent, documents** (weights are renormalized over the sources available for each model).
-3. Profiles weight the dimensions (e.g. *Creative writing* = 70% writing + 30% general).
+3. Profiles weight the dimensions (e.g. *Text writing* = 70% writing + 30% general).
 4. **Recommended** = 80% profile quality + 20% savings (50% + 50% for *Quick & cheap task*). Savings favor free models and cheap paid ones, using the median cost of paid models in your scenario.
 5. **Cost-benefit** = quality ÷ (1 + cost ÷ median) for paid models; free/subscription are not penalized.
 6. The **efficient frontier** highlights models nobody dominates on cost + quality.
@@ -133,7 +134,7 @@ Turn the plugin off in **Settings › Plugins**, or remove the entry from the `p
 ## Development
 
 ```bash
-node tests/run-tests.js   # 68 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, UI render, i18n defaults)
+node tests/run-tests.js   # 71 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, UI render, i18n defaults)
 node tests/smoke.js       # full review over your real local cache: all profiles × sorts × scenarios
 ```
 

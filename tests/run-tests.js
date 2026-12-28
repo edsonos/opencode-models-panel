@@ -354,6 +354,16 @@ test("cenários de custo têm as premissas padrão", () => {
   eq(pricing.SCENARIOS.map((s) => s.id), ["conversa", "artigo", "conto", "codigo"]);
   eq([pricing.getScenario("conversa").input, pricing.getScenario("conversa").output], [2000, 500]);
   eq([pricing.getScenario("codigo").input, pricing.getScenario("codigo").output], [400000, 80000]);
+  // rótulos genéricos (nada de casos pessoais) nos dois idiomas
+  eq(
+    pricing.SCENARIOS.map((s) => s.label),
+    ["Conversa curta", "Artigo ou relatório", "Documento longo", "Sessão longa de código"],
+    "os rótulos PT dos cenários devem ser genéricos"
+  );
+  eq(i18n.PT.scenarios.artigo, "Artigo ou relatório", "o cenário artigo deve se chamar Artigo ou relatório (PT)");
+  eq(i18n.PT.scenarios.conto, "Documento longo", "o cenário conto deve se chamar Documento longo (PT)");
+  eq(i18n.EN.scenarios.artigo, "Article or report", "o cenário artigo deve se chamar Article or report (EN)");
+  eq(i18n.EN.scenarios.conto, "Long document", "o cenário conto deve se chamar Long document (EN)");
 });
 
 // ---------------------------------------------------------------------------
@@ -564,13 +574,18 @@ test("ranking: perfis usam os pesos documentados", () => {
   const dims = { general: 80, writing: 40, coding: 60, agentic: 50, documents: 70 };
   near(rank.profileQuality(dims, rank.getProfile("geral")), 80, 1e-9);
   near(rank.profileQuality(dims, rank.getProfile("escrita")), 0.7 * 40 + 0.3 * 80, 1e-9);
-  near(rank.profileQuality(dims, rank.getProfile("revisao")), 0.45 * 40 + 0.25 * 70 + 0.3 * 80, 1e-9);
-  near(rank.profileQuality(dims, rank.getProfile("artigo")), 0.55 * 40 + 0.25 * 80 + 0.2 * 70, 1e-9);
   near(rank.profileQuality(dims, rank.getProfile("codigo")), 0.9 * 60 + 0.1 * 80, 1e-9);
   near(rank.profileQuality(dims, rank.getProfile("agente")), 0.75 * 50 + 0.25 * 60, 1e-9);
   near(rank.profileQuality(dims, rank.getProfile("pesquisa")), 0.6 * 70 + 0.4 * 80, 1e-9);
   // dimensão ausente é renormalizada
   near(rank.profileQuality({ writing: null, general: 80 }, rank.getProfile("escrita")), 80, 1e-9);
+  // perfis removidos da lista pública caem no Equilíbrio geral (as preferências
+  // antigas são apontadas para a redação pelo normalizePrefs)
+  eq(rank.getProfile("revisao").id, "geral", "perfil removido (revisão) cai no Equilíbrio geral");
+  eq(rank.getProfile("artigo").id, "geral", "perfil removido (artigo) cai no Equilíbrio geral");
+  // os rótulos públicos são os genéricos
+  eq(rank.getProfile("escrita").label, "Redação de textos", "o perfil de escrita deve ter rótulo genérico");
+  eq(rank.getProfile("codigo").label, "Programação", "o perfil de código deve ter rótulo genérico");
 });
 
 test("ranking: ordenações colocam sem benchmark e sem velocidade no fim", () => {
@@ -975,10 +990,11 @@ function renderEnv(view, screen, over) {
     searchEditor: { Version: () => "1", Text: () => (over.search != null ? String(over.search) : "") },
     prefsVersion: () => "1",
     getView: () => view,
-    actions: new Proxy({}, { get: () => noOp }),
+    actions: over.actions || new Proxy({}, { get: () => noOp }),
     strings: over.strings || i18n.PT,
     lang: () => (over.strings === i18n.EN ? "en" : "pt"),
     now: () => Date.now(),
+    popover: over.popover || null,
   };
 }
 
@@ -1258,6 +1274,161 @@ test("interface: aba de faixa impõe a faixa da oferta ativa (escolha salva de o
   }
 });
 
+test("interface: aba Novos filtra os lançamentos recentes, selo NOVO no cartão e ordenação Mais recente", () => {
+  const now = Date.now();
+  const DAY = 24 * 60 * 60 * 1000;
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: now,
+      source: "server",
+      directory: null,
+      models: [
+        rawModel("openrouter", "acme/alpha-novo", "Alpha Novo", [{ input: 3, output: 15 }], { context: 200000, output: 32000 }, { released: now - 3 * DAY }),
+        rawModel("openrouter", "acme/alpha-velho", "Alpha Velho", [{ input: 3, output: 15 }], { context: 200000, output: 32000 }, { released: now - 100 * DAY }),
+        rawModel("openrouter", "acme/alpha-sedata", "Alpha Sem Data", [{ input: 3, output: 15 }], { context: 200000, output: 32000 }, { released: null }),
+      ],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+
+  /** Árvore da lista com sobrescrita de strings/prefs. */
+  const tree = (S, over) =>
+    uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", Object.assign({ strings: S }, over || {})));
+
+  /** Chaves das famílias na ordem em que a lista as renderiza. */
+  const cardKeys = (t) => {
+    let list = null;
+    (function walk(n) {
+      if (list || n == null || typeof n !== "object") return;
+      if (Array.isArray(n)) return n.forEach(walk);
+      if (n.type === "virtualList") {
+        list = n;
+        return;
+      }
+      walk(n.children);
+    })(t);
+    assert(list, "a lista deveria renderizar o virtualList");
+    return (list.children || []).map((c) => c.props.key);
+  };
+
+  const findNode = (node, pred) => {
+    if (node == null || typeof node !== "object") return null;
+    if (Array.isArray(node)) {
+      for (const n of node) {
+        const hit = findNode(n, pred);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (pred(node)) return node;
+    return findNode(node.children, pred);
+  };
+
+  for (const S of [i18n.PT, i18n.EN]) {
+    // --- aba Novos: entra só o lançamento dentro da janela de 15 dias ---
+    const novos = tree(S, { prefs: { tab: "novos" } });
+    eq(JSON.stringify(cardKeys(novos)), JSON.stringify(["alpha novo"]), "a aba Novos deveria mostrar só o modelo recente");
+
+    // --- a aba existe na barra, com rótulo do i18n e contagem por família ---
+    const tabs = findNode(novos, (n) => n.type === "tabs");
+    assert(tabs, "a lista deveria renderizar a barra de abas");
+    const item = (tabs.props.items || []).find((i) => i.id === "novos");
+    assert(item, "a aba Novos deveria existir na barra");
+    eq(item.label, S.tabs.novos, "o rótulo da aba Novos deveria vir do i18n");
+    eq(item.badge, "1", "a contagem da aba Novos deveria ser 1 (uma família recente)");
+
+    // --- selo NOVO: nas outras abas só o cartão da família recente exibe ---
+    const todos = renderTexts("lista", view, { strings: S, prefs: { tab: "todos" } });
+    eq(todos.filter((t) => t === S.card.newBadge).length, 1, "só o cartão recente deveria exibir o selo NOVO");
+
+    // --- ordenação "Mais recente": mais novo primeiro, sem data no fim ---
+    const ord = tree(S, { prefs: { sort: "recente" } });
+    eq(
+      JSON.stringify(cardKeys(ord)),
+      JSON.stringify(["alpha novo", "alpha velho", "alpha sem data"]),
+      "a ordenação Mais recente deveria pôr o lançamento mais recente primeiro e os sem data no fim"
+    );
+
+    // --- a opção aparece no seletor Ordenar, com rótulo do i18n ---
+    let opened = null;
+    const pop = { IsOpen: () => false, Toggle: (spec) => { opened = spec; }, Close: () => {} };
+    const sel = findNode(tree(S, { prefs: { sort: "recente" }, popover: pop }), (n) => n.type === "row" && n.props && n.props.key === "sel-sort");
+    assert(sel, "o gatilho do Ordenar deveria existir");
+    sel.props.onPress();
+    assert(opened, "o gatilho do Ordenar deveria abrir o menu do campo");
+    eq(opened.id, "modelos-pick-sort", "o menu do Ordenar deveria ser o popover do campo sort");
+    eq(opened.data.kind, "sort", "o menu deveria carregar o tipo do campo");
+    const opt = (opened.data.options || []).find((o) => o.value === "recente");
+    assert(opt, "a opção Mais recente deveria estar no seletor Ordenar");
+    eq(opt.label, S.sorts.recente.label, "o rótulo da opção deveria vir do i18n");
+    eq(
+      JSON.stringify(opened.data.options.map((o) => o.value)),
+      JSON.stringify(["recomendado", "desempenho", "custo-beneficio", "custo", "recente", "contexto", "velocidade"]),
+      "a opção Mais recente deveria vir entre Menor custo e Contexto"
+    );
+  }
+});
+
+test("interface: abas sem modelos ficam ocultas (menos 'Todos' e a aba ativa)", () => {
+  const now = Date.now();
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: now,
+      source: "server",
+      directory: null,
+      models: [
+        rawModel("openrouter", "acme/alpha-um", "Alpha Um", [{ input: 3, output: 15 }], { context: 200000, output: 32000 }),
+        rawModel("openrouter", "acme/beta-dois", "Beta Dois", [{ input: 3, output: 15 }], { context: 200000, output: 32000 }),
+      ],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+
+  /** Itens da barra de abas após renderizar a lista. */
+  const tabItems = (S, over) => {
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", Object.assign({ strings: S }, over || {})));
+    let tabs = null;
+    (function walk(n) {
+      if (tabs || n == null || typeof n !== "object") return;
+      if (Array.isArray(n)) return n.forEach(walk);
+      if (n.type === "tabs") {
+        tabs = n;
+        return;
+      }
+      walk(n.children);
+    })(tree);
+    assert(tabs, "a lista deveria renderizar a barra de abas");
+    return tabs.props.items || [];
+  };
+
+  for (const S of [i18n.PT, i18n.EN]) {
+    // Só "Pagos" e "Conectados" têm modelos: gratuitos, assinatura, favoritos e novos
+    // (nenhum lançamento recente na fixture) ficam fora da barra.
+    const items = tabItems(S, null);
+    eq(
+      JSON.stringify(items.map((i) => i.id)),
+      JSON.stringify(["todos", "pagos", "conectados"]),
+      "abas com contagem zero deveriam ficar ocultas"
+    );
+    for (const i of items) eq(i.label, S.tabs[i.id], "o rótulo da aba '" + i.id + "' deveria vir do i18n");
+
+    // Com um favorito, "Favoritos" aparece com a contagem 1.
+    const favs = tabItems(S, { prefs: { fav: ["openrouter/acme/alpha-um"] } });
+    eq(
+      JSON.stringify(favs.map((i) => i.id)),
+      JSON.stringify(["todos", "pagos", "conectados", "favoritos"]),
+      "Favoritos com 1 modelo deveria aparecer na barra"
+    );
+    eq(favs.find((i) => i.id === "favoritos").badge, "1", "a contagem de Favoritos deveria ser 1");
+
+    // A aba ATIVA continua visível mesmo zerada: sem isso o usuário não saberia onde
+    // está nem como sair (ex.: prefs restauradas em Assinatura sem nenhum modelo de plano).
+    const ativa = tabItems(S, { prefs: { tab: "assinatura" } });
+    assert(ativa.some((i) => i.id === "assinatura"), "a aba ativa zerada deveria continuar visível");
+    eq(ativa.find((i) => i.id === "assinatura").label, S.tabs.assinatura, "a aba ativa deveria manter o rótulo do i18n");
+  }
+});
+
 test("interface: bloco do cartão em três zonas — valor, desempenho e nota no rodapé", () => {
   const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
 
@@ -1352,28 +1523,81 @@ test("interface: aplicar filtro recria a lista (rolagem volta ao topo) e interag
   eq(listKey({ state: { ui: { filtersOpen: false, criteriaOpen: false } } }), base, "abrir/fechar painéis não deve resetar a rolagem");
 });
 
-test("interface: todo ui.select tem key própria (a key é a âncora do menu dropdown)", () => {
+test("interface: todo gatilho de seletor tem key própria (a key é a âncora do menu)", () => {
   const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
   const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", {}));
 
-  const selects = [];
+  const triggers = [];
+  let nativeSelects = 0;
   (function walk(n) {
     if (n == null || typeof n !== "object") return;
     if (Array.isArray(n)) {
       n.forEach(walk);
       return;
     }
-    if (n.type === "select") selects.push(n);
+    if (n.type === "select") nativeSelects++;
+    if (n.type === "row" && n.props && n.props.role === "button" && typeof n.props.key === "string" && n.props.key.indexOf("sel-") === 0) triggers.push(n);
     walk(n.children);
   })(tree);
 
   // Provedor (busca), Perfil, Ordenar, Cenário e Contexto mínimo (painel de filtros).
-  assert(selects.length >= 4, "a lista deveria renderizar os selects do cabeçalho (encontrados: " + selects.length + ")");
-  const keys = selects.map((s) => s.props && s.props.key);
+  eq(triggers.length, 5, "a lista deveria renderizar os cinco seletores do painel");
+  const keys = triggers.map((s) => s.props && s.props.key);
   for (const k of keys) {
-    assert(typeof k === "string" && k, "ui.select sem key: o menu abriria ancorado no select errado (âncora = key)");
+    assert(typeof k === "string" && k, "seletor sem key: o menu abriria ancorado no elemento errado (âncora = key)");
   }
-  eq(new Set(keys).size, keys.length, "as keys dos selects devem ser únicas no painel inteiro");
+  eq(new Set(keys).size, keys.length, "as keys dos seletores devem ser únicas no painel inteiro");
+  for (const t of triggers) assert(typeof t.props.onPress === "function", "todo gatilho de seletor deveria abrir o menu");
+  eq(nativeSelects, 0, "nenhum ui.select deve restar: o menu nativo rola, o popover nasce do conteúdo");
+});
+
+test("interface: o menu do seletor cresce com o conteúdo, marca o valor e aplica a escolha", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  const opts = [
+    { value: "alfa", label: "Alfa" },
+    { value: "beta", label: "Beta" },
+  ];
+  let closed = 0;
+  const popped = {
+    IsOpen: () => false,
+    Toggle: () => {},
+    Close: () => {
+      closed++;
+    },
+  };
+  const picked = [];
+  const env = renderEnv(view, "lista", { popover: popped, actions: { setSort: (v) => picked.push(v) } });
+  const menu = uiMod.renderPicker(fakeUi(), { kind: "sort", value: "beta", options: opts }, env);
+
+  // Menu curto: sem altura limitada, sem rolagem — tudo aparece de uma vez.
+  eq(menu.props.maxH, undefined, "menu curto não deveria ter altura limitada");
+  eq(menu.props.scrollY, undefined, "menu curto não deveria rolar");
+  eq(menu.children.length, 2, "deveria haver uma linha por opção");
+  eq(menu.children[0].props.selected, false, "a opção não escolhida não deveria marcar");
+  eq(menu.children[1].props.selected, true, "a opção escolhida deveria marcar");
+  assert(
+    (menu.children[0].children || []).every((c) => !(c.type === "icon" && c.props === "check")),
+    "a opção não escolhida não deveria ter o visto"
+  );
+  assert(
+    (menu.children[1].children || []).some((c) => c.type === "icon" && c.props === "check"),
+    "a opção escolhida deveria ter o visto"
+  );
+
+  menu.children[1].props.onPress();
+  eq(closed, 1, "escolher deveria fechar o menu");
+  eq(JSON.stringify(picked), JSON.stringify(["beta"]), "escolher deveria aplicar a ordenação escolhida");
+
+  // Lista comprida (provedores) só aí ganha altura limitada e rolagem, para caber na tela.
+  const many = [];
+  for (let i = 0; i < 30; i++) many.push({ value: "p" + i, label: "Provedor " + i });
+  const long = uiMod.renderPicker(fakeUi(), { kind: "provider", value: "p0", options: many }, env);
+  eq(long.props.maxH, 460, "lista longa deveria ter altura limitada");
+  eq(long.props.scrollY, true, "lista longa deveria rolar");
+
+  // O título do popover vem do i18n, sem os dois-pontos do rótulo do campo.
+  eq(uiMod.pickerTitle(i18n.PT, "sort"), i18n.PT.list.sortLabel.replace(/:$/, ""), "o título PT deveria vir do i18n");
+  eq(uiMod.pickerTitle(i18n.EN, "provider"), i18n.EN.filters.provider.replace(/:$/, ""), "o título EN deveria vir do i18n");
 });
 
 // ---------------------------------------------------------------------------
