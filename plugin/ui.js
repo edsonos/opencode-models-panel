@@ -1617,6 +1617,43 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
     ]
   );
 
+  // Rodapé da coluna esquerda: preço (quando gratuito) logo acima dos botões.
+  // Tudo dentro da coluna esquerda eliminate o rodapé separado do cartão e deixa o
+  // bloco mais compacto, com o subcard de desempenho alinhado à direita.
+  const leftFoot = [];
+  if (!isLocal && isFree) {
+    leftFoot.push(ui.text(priceLine(m, S) + priceVia, { key: "pfree", size: 10, color: "text-weaker", noWrap: true, truncate: true }));
+  }
+  if (!isLocal) {
+    leftFoot.push(
+      ui.row({ key: "actions", w: "full", align: "center", gap: 6, wrap: true }, [
+        ui.button({ key: "use", text: S.card.use, icon: "check", variant: "primary", size: "small", onPress: () => actions.useModel(m.key) }),
+        ui.button({ key: "detail", text: S.card.details, icon: "info", variant: "neutral", size: "small", onPress: () => actions.openDetail(m.key) }),
+        ui.button({
+          key: "cmp",
+          text: cmp ? S.card.comparing : S.card.compare,
+          icon: cmp ? "check" : "plus",
+          variant: cmp ? "outline" : "ghost",
+          size: "small",
+          pressed: cmp,
+          onPress: () => actions.toggleCompare(m.key),
+        }),
+        ui.button({
+          key: "fav",
+          text: fav ? S.card.favIn : S.card.fav,
+          icon: fav ? "check" : "plus",
+          variant: fav ? "outline" : "ghost",
+          size: "small",
+          pressed: fav,
+          onPress: () => actions.toggleFav(m.key),
+        }),
+      ])
+    );
+  }
+  const leftKids = leftFoot.length
+    ? [ui.col({ key: "left-main", w: "full", gap: 4 }, left), ui.col({ key: "left-foot", w: "full", gap: 5 }, leftFoot)]
+    : left;
+
   return ui.col(
     {
       key: fam.key,
@@ -1630,38 +1667,9 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
     },
     [
       ui.row({ key: "cols", w: "full", gap: 10, align: "stretch" }, [
-        ui.col({ key: "left", grow: 1, minW: 0, gap: 4 }, left),
+        ui.col({ key: "left", grow: 1, minW: 0, gap: 4, justify: leftFoot.length ? "between" : undefined }, leftKids),
         rightBox,
       ]),
-      !isLocal
-        ? ui.row({ key: "actions", w: "full", align: "center", gap: 6, wrap: true }, [
-            ui.button({ key: "use", text: S.card.use, icon: "check", variant: "primary", size: "small", onPress: () => actions.useModel(m.key) }),
-            ui.button({ key: "detail", text: S.card.details, icon: "info", variant: "neutral", size: "small", onPress: () => actions.openDetail(m.key) }),
-            ui.button({
-              key: "cmp",
-              text: cmp ? S.card.comparing : S.card.compare,
-              icon: cmp ? "check" : "plus",
-              variant: cmp ? "outline" : "ghost",
-              size: "small",
-              pressed: cmp,
-              onPress: () => actions.toggleCompare(m.key),
-            }),
-            ui.button({
-              key: "fav",
-              text: fav ? S.card.favIn : S.card.fav,
-              icon: fav ? "check" : "plus",
-              variant: fav ? "outline" : "ghost",
-              size: "small",
-              pressed: fav,
-              onPress: () => actions.toggleFav(m.key),
-            }),
-          ])
-        : null,
-      // Grátis: preço zero + origem, no pé do cartão e bem discreto. Modelos locais
-      // não têm preço — nunca mostram linha de custo.
-      !isLocal && isFree
-        ? ui.text(priceLine(m, S) + priceVia, { key: "pfree", size: 10, color: "text-weaker", noWrap: true, truncate: true })
-        : null,
     ]
   );
 }

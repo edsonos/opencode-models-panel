@@ -2,18 +2,18 @@
 
 [English](README.md) | **[Português (Brasil)](README.pt-BR.md)**
 
-**Versão atual: 1.13.0** — [todas as versões](https://github.com/edsonos/opencode-models-panel/releases)
+**Versão atual: 1.13.1** — [todas as versões](https://github.com/edsonos/opencode-models-panel/releases)
 
 Um painel para a barra lateral do **OpenCode Desktop** para consultar, comparar e escolher os modelos de IA **que você realmente pode usar** — os do seu próprio catálogo conectado do OpenCode — enriquecidos com preço público, janela de contexto, capacidades e benchmarks.
 
 ![Painel Modelos em português](docs/screenshots/pt-list.png)
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.13.0-8a5cf6)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.13.1-8a5cf6)
 [![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-blue.svg)](LICENSE)
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-2ea043)
-![Testes](https://img.shields.io/badge/testes-128%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-129%20passando-brightgreen)
 
 ## Por quê
 
@@ -38,7 +38,7 @@ E responde **só para modelos que você pode usar de verdade**: o universo do pa
 - **Encaixe no cenário** — só os alertas úteis (`LIMITADO / INVIÁVEL / LIMITES ?`) aparecem no quadro lateral; `VIÁVEL` foi removido porque a maioria dos modelos é viável e os parâmetros do cenário são pobres. Inviáveis continuam saindo da recomendação e da fronteira eficiente **daquele cenário**, mas permanecem na listagem e nos detalhes.
 - **Desempenho em destaque no subcard** — o quadro lateral, mais largo, mostra `Geral / Escrita / Código / Agente / Docs` com valores e mini barras, além da nota do perfil, tok/s e TTFT na parte de baixo.
 - **Confiança da evidência** — `alta / moderada / baixa / não informada` a partir da amostra que a fonte realmente publica (votos/sessões da LMArena) e da idade da medição. É uma **heurística declarada**, exibida de forma compacta no rodapé do quadro lateral (`evid. alta`), sem a quantidade de amostras redundante: o painel nunca inventa amostra, intervalo de confiança ou precisão.
-- **Capacidades em destaque** — uma linha compacta e destacada coloca `Capacidades` à esquerda e `Ferramentas / Visão / Raciocínio` + variantes na mesma linha. O botão `Copiar ID` foi removido (o ID pode ser selecionado diretamente no painel).
+- **Capacidades em destaque** — uma linha compacta e destacada coloca `Capacidades` à esquerda e `Ferramentas / Visão / Raciocínio` + variantes na mesma linha. O botão `Copiar ID` foi removido (o ID pode ser selecionado diretamente no painel) e a linha de preço gratuito fica logo acima dos botões, dentro da coluna esquerda, deixando o card mais curto.
 - **Preço com origem** — precedência *catálogo do OpenCode → OpenRouter → models.dev* (somente pelo mesmo id, nunca por nome parecido), origem visível no cartão/detalhe e aviso quando duas fontes divergem. Preço zero real, preço desconhecido e preço variável de roteador continuam três coisas diferentes.
 - **Benchmarks com fonte e data** — as notas 0–100 são percentis dentro de cada fonte, nunca inventadas. Modelos sem correspondência confiável mostram "Sem benchmark".
 - **6 perfis × 7 ordenações** — redação de textos, programação, agente no projeto, pesquisa e documentos longos, tarefa rápida e barata (mais o equilíbrio geral)… ordenando por Recomendado, Desempenho, Custo-benefício, Menor custo, Mais recente, Contexto ou Velocidade.
@@ -141,7 +141,7 @@ Desligue em **Configurações › Plugins**, ou remova a entrada da lista `plugi
 ## Desenvolvimento
 
 ```bash
-node tests/run-tests.js   # 128 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, verificação automática de free tier, filtro de provedor em tags, modelos locais do Ollama, render da interface)
+node tests/run-tests.js   # 129 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, verificação automática de free tier, filtro de provedor em tags, modelos locais do Ollama, render da interface)
 node tests/smoke.js       # revisão completa sobre o cache local real: todos os perfis × ordenações × cenários
 ```
 

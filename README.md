@@ -2,18 +2,18 @@
 
 **[English](README.md)** | [Português (Brasil)](README.pt-BR.md)
 
-**Current version: 1.13.0** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
+**Current version: 1.13.1** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
 
 A sidebar panel for **OpenCode Desktop** that lets you browse, compare and pick the AI models **you can actually use** — the ones in your own OpenCode connected catalog — enriched with public pricing, context window, capabilities and benchmark data.
 
 ![Models panel in English](docs/screenshots/en-list.png)
 
-![Version](https://img.shields.io/badge/version-1.13.0-8a5cf6)
+![Version](https://img.shields.io/badge/version-1.13.1-8a5cf6)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
-![Tests](https://img.shields.io/badge/tests-128%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-129%20passing-brightgreen)
 ![Contract](https://img.shields.io/badge/GUI%20contract-1.22%2B-8a5cf6)
 
 ## Why
@@ -39,7 +39,7 @@ And it answers those questions **only for models you can actually use**: the pan
 - **Scenario fit** — only meaningful alerts (`LIMITED / INFEASIBLE / LIMITS ?`) appear in the card's side box; `VIABLE` was dropped because almost every model is viable and the scenario parameters are coarse. Infeasible models still leave the recommendation and the efficient frontier *for that scenario*, while staying in the list and details.
 - **Performance breakdown upfront** — the wider side subcard shows **General / Writing / Coding / Agent / Docs** with values and mini bars, plus the overall profile score, tokens/s and TTFT at the bottom.
 - **Evidence confidence** — `high / medium / low / not informed` from the sample the source actually publishes (LMArena votes/sessions) and the age of the measurement. It is a **declared heuristic**, shown compactly at the bottom of the side box (`evid. high`) without the redundant sample count: the panel never invents a sample, a confidence interval or a precision.
-- **Capabilities upfront** — a compact highlighted row puts **Capabilities** on the left and **Tools / Vision / Reasoning** plus reasoning variants on the same line. The redundant "Copy ID" button was removed (the ID is selectable right in the panel).
+- **Capabilities upfront** — a compact highlighted row puts **Capabilities** on the left and **Tools / Vision / Reasoning** plus reasoning variants on the same line. The redundant "Copy ID" button was removed (the ID is selectable right in the panel), and the free price line sits right above the action buttons inside the left column for a shorter card.
 - **Price with an origin** — precedence *OpenCode catalog → OpenRouter → models.dev* (same id only, never by similar name), the origin shown on the card/detail, and a warning whenever two sources disagree. A real zero price, an unknown price and a router's variable price stay three different things.
 - **Benchmarks with sources and dates** — scores are 0–100 percentiles inside each source, never invented. Models without a reliable match show "No benchmark" instead of a made-up grade.
 - **6 profiles × 7 sortings** — text writing, coding, project agent, research & long docs, quick & cheap task (plus balanced)… sorted by Recommended, Performance, Cost-benefit, Lowest cost, Newest, Context or Speed.
@@ -142,7 +142,7 @@ Turn the plugin off in **Settings › Plugins**, or remove the entry from the `p
 ## Development
 
 ```bash
-node tests/run-tests.js   # 128 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, automatic free tier verification, tag-based provider filter, local Ollama models, UI render, i18n defaults)
+node tests/run-tests.js   # 129 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, automatic free tier verification, tag-based provider filter, local Ollama models, UI render, i18n defaults)
 node tests/smoke.js       # full review over your real local cache: all profiles × sorts × scenarios
 ```
 

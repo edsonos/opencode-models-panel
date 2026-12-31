@@ -2733,6 +2733,25 @@ test("interface: dimensões de desempenho no subcard, capacidades na mesma linha
   }
 });
 
+test("interface: preço e botões na coluna esquerda, logo acima um do outro (card compacto)", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: S }));
+    const card = findNode(tree, (n) => n.type === "col" && n.props && n.props.key === "modelo gratis");
+    assert(card, "cartão gratuito deveria existir");
+    // Sem rodapé separado do cartão: só a linha 'cols' (coluna esquerda + subcard).
+    eq((card.children || []).length, 1, "card tem só a linha de colunas, sem rodapé extra");
+    const left = findNode(card, (n) => n.props && n.props.key === "left");
+    const leftFoot = findNode(left, (n) => n.props && n.props.key === "left-foot");
+    assert(leftFoot, "rodapé da coluna esquerda com preço + botões");
+    const kids = (leftFoot.children || []).filter(Boolean);
+    eq(kids.length, 2, "preço e botões no rodapé da coluna esquerda");
+    eq(kids[1].props.key, "actions", "botões vêm em seguida, na mesma coluna");
+    assert(collectTexts(kids[0]).some((t) => t.indexOf(S.price.free) === 0), "preço zero fica logo acima dos botões");
+    assert(collectTexts(kids[1]).includes(S.card.use), "botão 'Usar este modelo' visível");
+  }
+});
+
 test("interface: aba Locais sem 'Copiar ID', com dimensões no subcard e capacidades compactas", () => {
   const now = Date.now();
   const view = catalog.buildViewModel({ cache: makeCache({ ollama: ollamaCache(now) }), manual: manual, now: now, strings: i18n.PT });
