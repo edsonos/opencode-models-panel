@@ -2,7 +2,7 @@
 
 [English](README.md) | **[Português (Brasil)](README.pt-BR.md)**
 
-**Versão atual: 1.14.0** — [todas as versões](https://github.com/edsonos/opencode-models-panel/releases)
+**Versão atual: 1.14.1** — [todas as versões](https://github.com/edsonos/opencode-models-panel/releases)
 
 Um painel para a barra lateral do **OpenCode Desktop** para consultar, comparar e escolher os modelos de IA **que você realmente pode usar** — os do seu próprio catálogo conectado do OpenCode — enriquecidos com preço público, janela de contexto, capacidades e benchmarks.
 
@@ -13,7 +13,7 @@ Um painel para a barra lateral do **OpenCode Desktop** para consultar, comparar 
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-2ea043)
-![Testes](https://img.shields.io/badge/testes-131%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-132%20passando-brightgreen)
 
 ## Por quê
 
@@ -141,7 +141,7 @@ Desligue em **Configurações › Plugins**, ou remova a entrada da lista `plugi
 ## Desenvolvimento
 
 ```bash
-node tests/run-tests.js   # 131 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, verificação automática de free tier, filtro de provedor em tags, modelos locais do Ollama, render da interface)
+node tests/run-tests.js   # 132 testes de unidade (classificação, preços, limites/encaixe, confiança da evidência, ranking, cache, fontes, verificação automática de free tier, filtro de provedor em tags, modelos locais do Ollama, render da interface)
 node tests/smoke.js       # revisão completa sobre o cache local real: todos os perfis × ordenações × cenários
 ```
 

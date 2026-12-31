@@ -184,6 +184,9 @@ module.exports = plugin.defineWindow((ctx) => {
   const changed = ctx.CreateSignal();
   const searchEditor = ctx.CreateEditor("");
 
+  const helpOpenDefault = {};
+  for (const id of panelView.DEFAULT_HELP_OPEN) helpOpenDefault["help:" + id] = true;
+
   const state = {
     screen: "lista",
     detailKey: null,
@@ -193,7 +196,7 @@ module.exports = plugin.defineWindow((ctx) => {
     progress: null,
     report: null,
     hasKey: { aa: null, hf: null, or: null, gs: null, nv: null },
-    ui: { filtersOpen: false, criteriaOpen: false },
+    ui: Object.assign({ filtersOpen: false, criteriaOpen: false }, helpOpenDefault),
   };
 
   let cache = null;

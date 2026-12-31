@@ -1081,6 +1081,8 @@ function fakeUi() {
 
 function renderEnv(view, screen, over) {
   over = over || {};
+  const helpDefaults = {};
+  for (const id of uiMod.DEFAULT_HELP_OPEN) helpDefaults["help:" + id] = true;
   const prefs = Object.assign(
     {
       tab: "todos",
@@ -1107,7 +1109,7 @@ function renderEnv(view, screen, over) {
       progress: null,
       report: null,
       hasKey: { aa: true, hf: true, or: true },
-      ui: { filtersOpen: true, criteriaOpen: true },
+      ui: Object.assign({ filtersOpen: true, criteriaOpen: true }, helpDefaults),
     },
     over.state || {}
   );
@@ -1142,6 +1144,7 @@ function collectTexts(node, out) {
   }
   if (typeof node === "object") {
     if (node.props && typeof node.props === "object" && typeof node.props.text === "string") out.push(node.props.text);
+    if (node.props && typeof node.props === "object" && typeof node.props.title === "string") out.push(node.props.title);
     if (node.type === "text" && typeof node.props === "string") out.push(node.props);
     collectTexts(node.children, out);
   }
@@ -2425,7 +2428,10 @@ test("interface: ajuda cita o Ollama (parágrafo + fonte) e o relatório diz 'SE
     const H = S.help;
     const texts = renderTexts("ajuda", view, {
       strings: S,
-      state: { report: [{ id: "ollama", label: S.refresh.labels.ollama, status: "offline", detail: S.refresh.ollamaOffline }] },
+      state: {
+        ui: helpUiState(uiMod.DEFAULT_HELP_OPEN.concat(["fontes", "relatorio"])),
+        report: [{ id: "ollama", label: S.refresh.labels.ollama, status: "offline", detail: S.refresh.ollamaOffline }],
+      },
     });
     // o parágrafo dos modelos locais (último do bloco "escopo") tem que aparecer:
     // antes, o help fixava lines[0..3] e o texto novo era morto.
@@ -2442,7 +2448,68 @@ test("interface: ajuda cita o Ollama (parágrafo + fonte) e o relatório diz 'SE
   }
 });
 
+function helpUiState(openIds) {
+  const ui = {};
+  for (const id of openIds || uiMod.DEFAULT_HELP_OPEN) ui["help:" + id] = true;
+  return ui;
+}
 
+/** Coleta os cabeçalhos clicáveis dos blocos da Ajuda. */
+function collectHelpHeaders(node, hint, out) {
+  out = out || [];
+  if (node == null) return out;
+  if (Array.isArray(node)) {
+    for (const n of node) collectHelpHeaders(n, hint, out);
+    return out;
+  }
+  if (typeof node === "object") {
+    if (node.props && node.props.role === "button" && node.props.help === hint) out.push(node.props);
+    collectHelpHeaders(node.children, hint, out);
+  }
+  return out;
+}
+
+test("interface: ajuda abre com conteúdo útil, blocos clicáveis e seta de abertura nos dois idiomas", () => {
+  const now = Date.now();
+  const view = catalog.buildViewModel({ cache: makeCache({ ollama: ollamaCache(now) }), manual: manual, now: now });
+  // As seções principais são abertas na inicialização do painel.
+  for (const id of ["escopo", "uso", "freetier", "faq"]) assert(uiMod.DEFAULT_HELP_OPEN.includes(id), "seção aberta por padrão: " + id);
+  for (const S of [i18n.PT, i18n.EN]) {
+    const H = S.help;
+    const over = { strings: S, state: { ui: helpUiState() } };
+    const texts = renderTexts("ajuda", view, over);
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "ajuda", over));
+    const headers = collectHelpHeaders(tree, H.toggleHint);
+    eq(headers.length, Object.keys(H.sections).length, "cada seção é um bloco com cabeçalho clicável (" + S.meta.short + ")");
+    for (const h of headers) {
+      assert(typeof h.onPress === "function", "o cabeçalho abre ou recolhe ao clicar");
+      assert(h.label && h.label.length > 0, "o cabeçalho tem rótulo acessível");
+    }
+    const chevrons = collectTexts(tree).filter((t) => t === H.expand || t === H.collapse);
+    eq(chevrons.length, Object.keys(H.sections).length, "cada bloco indica Abrir/Recolher (" + S.meta.short + ")");
+    // Títulos e TODOS os parágrafos das seções abertas por padrão aparecem de imediato
+    assert(texts.includes(H.intro), "o texto de abertura explica os blocos clicáveis");
+    for (const id of uiMod.DEFAULT_HELP_OPEN) {
+      const sec = H.sections[id];
+      assert(texts.includes(sec.title), "a seção '" + id + "' aparece na ajuda (" + S.meta.short + ")");
+      for (const line of sec.lines) {
+        const tpl = id === "escopo" && line.indexOf("{n}") >= 0 ? line.slice(0, 10) : line.slice(0, 32);
+        assert(texts.some((t) => t.indexOf(tpl) === 0), "parágrafo da seção '" + id + "' aparece (" + S.meta.short + "): " + line.slice(0, 50));
+      }
+    }
+    // Seção de referência densa permanece recolhida até o clique
+    assert(!texts.some((t) => t.indexOf(H.sections.formula.lines[0].slice(0, 32)) === 0), "seção recolhida não mostra o corpo até ser aberta");
+    // nenhum placeholder de interpolação sobrou sem substituição
+    assert(!texts.some((t) => /\{[a-zA-Z_]+\}/.test(t)), "nenhum {placeholder} sem valor na ajuda (" + S.meta.short + ")");
+    // textos corrigidos: abas atuais e sem aviso antigo de limites/trial
+    assert(texts.some((t) => t === H.sections.escopo.lines[2]), "a linha de abas reflete as abas atuais");
+    assert(!texts.some((t) => t.includes("Conectados") || t.includes("Connected, Favorites")), "não cita mais a aba antiga 'Conectados'");
+    assert(!texts.some((t) => t.includes("sujeito a limites do provedor") || t.includes("subject to provider limits")), "não repete o aviso antigo de limites");
+    // orientações do free tier (escopo do catálogo + 3 tentativas + presunção)
+    assert(texts.some((t) => t.includes("freeConfig.js")), "a ajuda explica a regra manual do free tier");
+    assert(texts.some((t) => t.includes("3") && (t.includes("presun") || t.includes("assumption"))), "a ajuda explica a resolução após 3 tentativas");
+  }
+});
 
 // ---------------------------------------------------------------------------
 // 6i. Fallback de ranking para modelos locais (mapa manual local-fallback.json)

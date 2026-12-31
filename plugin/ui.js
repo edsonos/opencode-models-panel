@@ -18,6 +18,8 @@ const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "favorito
 const TAB_CLASS = { gratuitos: "free", pagos: "paid", assinatura: "plan" };
 // Janela da aba "Novos" e do selo "NOVO": lançamentos dos últimos 15 dias (data do catálogo).
 const NEW_WINDOW_MS = 15 * 24 * 60 * 60 * 1000;
+// Seções da Ajuda abertas logo que a tela é aberta; as demais continuam recolhíveis.
+const DEFAULT_HELP_OPEN = ["escopo", "uso", "freetier", "faq"];
 
 /** Modelo lançado dentro da janela de novidade; sem data de lançamento nunca é novo. */
 function isNewModel(m, now) {
@@ -2182,10 +2184,34 @@ function renderUpdate(ui, env) {
 // Ajuda
 // ---------------------------------------------------------------------------
 
+/**
+ * Bloco da Ajuda: cartão próprio com cabeçalho clicável (seta para baixo +
+ * "Abrir"/"Recolher") e corpo exibido abaixo quando aberto.
+ */
 function helpSection(ui, env, id, title, children) {
+  const S = env.strings;
   const open = !!env.state.ui["help:" + id];
-  return ui.collapsible({ key: "help-" + id, title: title, open: open, size: "small", onToggle: () => env.actions.toggleUi("help:" + id) }, [
-    ui.col({ w: "full", gap: 4, pt: 4, pb: 6 }, children.filter(Boolean)),
+  return ui.col({ key: "help-" + id, w: "full", gap: 4, pad: 10, fill: "surface-1", radius: 8, border: "border-weak" }, [
+    ui.row(
+      {
+        key: "help-head-" + id,
+        role: "button",
+        label: title,
+        help: S.help.toggleHint,
+        w: "full",
+        gap: 8,
+        align: "center",
+        hover: "surface-hover",
+        radius: 5,
+        onPress: () => env.actions.toggleUi("help:" + id),
+      },
+      [
+        ui.icon("chevron-down", { size: 14, color: open ? "accent" : "icon-weak", shrink: false }),
+        ui.text(title, { size: 13, weight: "semibold", color: "text-strong", grow: 1 }),
+        ui.text(open ? S.help.collapse : S.help.expand, { size: 10, color: "text-weaker" }),
+      ]
+    ),
+    open ? ui.col({ key: "help-body-" + id, w: "full", gap: 5, pt: 2 }, children.filter(Boolean)) : null,
   ]);
 }
 
@@ -2206,6 +2232,7 @@ function renderHelp(ui, env) {
       ui.text(H.title, { size: 16, weight: "semibold", color: "text-strong", grow: 1 }),
     ])
   );
+  children.push(para(ui, "h-intro", H.intro));
 
   // 1) O que o painel mostra
   const esc = H.sections.escopo;
@@ -2224,7 +2251,11 @@ function renderHelp(ui, env) {
     )
   );
 
-  // 2) Fontes e datas
+  // 2) Guia rápido de uso
+  const uso = H.sections.uso;
+  children.push(helpSection(ui, env, "uso", uso.title, uso.lines.map((l, i) => para(ui, "u" + (i + 1), l))));
+
+  // 3) Fontes e datas
   const src = [];
   if (data) {
     const origin = data.catalog.source === "server" ? H.src.originServer : data.catalog.source === "models.list" ? H.src.originList : H.src.originSeed;
@@ -2245,25 +2276,23 @@ function renderHelp(ui, env) {
   }
   children.push(helpSection(ui, env, "fontes", H.sections.fontes.title, src.map((l, i) => para(ui, "f" + i, l))));
 
-  // 3) Automático x manual
+  // 4) Automático x manual
   const man = H.sections.manual;
   children.push(helpSection(ui, env, "manual", man.title, man.lines.map((l, i) => para(ui, "m" + (i + 1), l))));
 
-  // 4) Fórmula
+  // 5) Fórmula
   const formula = H.sections.formula;
   children.push(helpSection(ui, env, "formula", formula.title, formula.lines.map((l, i) => para(ui, "q" + i, l))));
 
-  // 5) Classificação
+  // 6) Classificação
   const cls = H.sections.classificacao;
-  children.push(
-    helpSection(ui, env, "classificacao", cls.title, [
-      para(ui, "c1", cls.lines[0]),
-      para(ui, "c2", cls.lines[1]),
-      para(ui, "c3", cls.lines[2]),
-    ])
-  );
+  children.push(helpSection(ui, env, "classificacao", cls.title, cls.lines.map((l, i) => para(ui, "c" + (i + 1), l))));
 
-  // 6) Chaves
+  // 7) Free tier e verificação automática
+  const ft = H.sections.freetier;
+  children.push(helpSection(ui, env, "freetier", ft.title, ft.lines.map((l, i) => para(ui, "ft" + (i + 1), l))));
+
+  // 8) Chaves
   const hk = state.hasKey || {};
   const keyLine = (name, ok) => fill(H.keyLine, { name: name, status: ok === true ? H.keyConfigured : ok === false ? H.keyMissing : H.keyChecking });
   const keysSec = H.sections.chaves;
@@ -2279,7 +2308,7 @@ function renderHelp(ui, env) {
   ];
   children.push(helpSection(ui, env, "chaves", keysSec.title, keyChildren));
 
-  // 7) Relatório
+  // 9) Relatório
   const rep = [];
   if (state.report && state.report.length) {
     state.report.forEach((r, i) => {
@@ -2310,7 +2339,11 @@ function renderHelp(ui, env) {
   } else rep.push(para(ui, "rep-0", H.sections.relatorio.none));
   children.push(helpSection(ui, env, "relatorio", H.sections.relatorio.title, rep));
 
-  // 8) Limitações
+  // 10) Perguntas frequentes / solução de problemas
+  const faq = H.sections.faq;
+  children.push(helpSection(ui, env, "faq", faq.title, faq.lines.map((l, i) => para(ui, "faq" + (i + 1), l))));
+
+  // 11) Limitações
   const lim = H.sections.limitacoes;
   children.push(helpSection(ui, env, "limitacoes", lim.title, lim.lines.map((l, i) => para(ui, "l" + i, l))));
 
@@ -2331,6 +2364,7 @@ module.exports = {
   pickerTitle,
   pickerTrigger,
   renderPicker,
+  DEFAULT_HELP_OPEN,
   parseProviderFilter,
   serializeProviderFilter,
   providerTagState,

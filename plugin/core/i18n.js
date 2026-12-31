@@ -419,13 +419,23 @@ const PT = {
   help: {
     title: "Ajuda do painel Modelos",
     back: "Voltar",
+    intro: "As seções principais já abrem com a tela. Clique no título de qualquer bloco para abrir ou recolher as orientações — a seta indica que o conteúdo se abre para baixo.",
+    expand: "Abrir",
+    collapse: "Recolher",
+    toggleHint: "Clique para abrir ou recolher esta seção",
     sections: {
       escopo: { title: "O que este painel mostra", lines: [
         "A lista principal tem SOMENTE os modelos do catálogo conectado do seu OpenCode (o mesmo que o seletor de modelos do app usa). Hoje são {n} modelos: {or} via OpenRouter e {oc} do provedor OpenCode.",
         "Artificial Analysis, LMArena/Hugging Face, a API pública do OpenRouter e o models.dev são apenas fontes para cruzar benchmark, preço, contexto e capacidades com esses modelos. Um modelo que exista nessas bases mas não esteja no seu catálogo conectado não aparece aqui.",
-        "As abas separam: Todos, Gratuitos (preço zero no catálogo), Pagos por uso, Assinatura/plano (só aparece se um provedor de plano estiver conectado), Conectados, Favoritos e Locais (modelos do Ollama, quando ele responde).",
+        "As abas separam: Todos, Novos (lançamentos dos últimos 15 dias), Gratuitos (preço zero no catálogo ou regra de free tier), Pagos por uso, Assinatura/plano (só aparece se um provedor de plano estiver conectado), Favoritos e Locais (modelos do Ollama, quando ele responde).",
         "Um mesmo modelo com ofertas diferentes — grátis e pago, ou o mesmo modelo em vários provedores — vira UM cartão: os pills “Ofertas” escolhem qual oferta usar. Preço, limites, id e nota mostrados no cartão são sempre os da oferta escolhida; no gratuito o preço zero aparece só no rodapé, e os limites ficam no quadro da direita.",
         "Modelos locais do Ollama (http://localhost:11434) aparecem na aba “Locais”, separados da lista principal: custo US$ 0, nota de privacidade (rodam na sua máquina) e contexto/capacidades vindos do próprio Ollama (/api/tags e /api/show). Variantes do mesmo modelo com janelas de contexto diferentes (ex.: 65 mil e 32 mil) são um item só; modelos de embedding entram marcados como EMBEDDING, nunca como conversa. Sem Ollama em execução, nada muda e nenhum erro aparece.",
+      ] },
+      uso: { title: "Como usar o painel (guia rápido)", lines: [
+        "Busca e filtros: o campo no topo busca por nome ou ID (ex.: claude, gemini, :free). O filtro de provedor funciona em tags: cada clique num provedor alterna incluir → excluir → neutro; tag vermelha significa “ocultando”. Combine com contexto mínimo, só com ferramentas, só com visão e “Limpar filtros” para voltar ao todo.",
+        "Perfil, cenário e tokens: o Perfil define o que “qualidade” significa para você (geral, redação, programação, agente, pesquisa ou rápido e barato). O Cenário de custo e os tokens de entrada/saída calculam o preço estimado e os alertas de encaixe (LIMITADO / INVIÁVEL / LIMITES ?). A cotação US$→R$ é manual e editável em Critérios; “Critérios” também mostra a fórmula e a fronteira eficiente.",
+        "Cartões: quando há mais de uma oferta para a mesma família, use as pills “Ofertas” (preço, limites, id e nota seguem a oferta escolhida). “Copiar ID” copia o identificador completo, “Favoritar” guarda na aba Favoritos, “Comparar” reúne de 2 a 3 modelos lado a lado e “Detalhes” abre preço, contexto, capacidades e evidência de cada fonte.",
+        "“Usar este modelo” troca o modelo do compositor da sessão ativa, depois de confirmar; se não houver sessão aberta, o painel avisa. O seletor PT/EN no topo muda o idioma, e “Mais detalhes” abre a tela com a data e o estado de cada fonte.",
       ] },
       fontes: { title: "Fontes, datas e cache" },
       manual: { title: "O que é automático e o que é manual", lines: [
@@ -448,6 +458,12 @@ const PT = {
         "Roteadores (openrouter/auto, fusion, pareto-code) aparecem como PAGO POR USO com o selo ROTEADOR · PREÇO VARIÁVEL: o custo depende do modelo que o roteador escolher em cada chamada. Eles ficam no fim da ordenação por menor custo.",
         "No gratuito, o preço listado continua visível no rodapé do cartão como referência da API paga, e os limites ficam no quadro lateral — sem avisos repetidos de trial ou cota. Modelos de plano mostram “consome limite do plano”.",
       ] },
+      freetier: { title: "Free tier e verificação automática", lines: [
+        "Regra revisada (plugin/manual/freeConfig.js): todos os modelos do NVIDIA NIM e a lista explícita do Google AI Studio aparecem como GRATUITO / US$ 0 mesmo quando o catálogo traz o preço de referência da API paga. O arquivo nunca é reescrito pelo painel.",
+        "Uma vez por dia e em “Atualizar dados”, o painel compara essas regras com duas listas públicas (Free-LLM e awesome-free-ai-coding, ambas MIT), restringindo-se ao catálogo utilizável do seu OpenCode: só modelos selecionáveis na sua lista viram candidatos. Um id citado só por lista externa não vira candidato, e nenhum modelo não-chat (ex.: tradução) é excluído para todo mundo.",
+        "Só o que mudou é conferido com as suas chaves opcionais (NVIDIA_API_KEY / GOOGLE_AI_STUDIO_API_KEY): uma chamada real de 1 token na NVIDIA (após consultar /v1/models) ou no Google prova a gratuidade. Mudanças confirmadas viram ajuste local no cache (freeVerify.overrides) e passam a valer na classificação.",
+        "Se houver divergência pendente ou falta de chave, o botão “Atualizar dados” ganha uma bolinha piscando e o aviso mostra o motivo (ex.: “sem resposta do provedor (1/3 tentativas)”). Após 3 conferências inconclusivas seguidas — contador salvo no cache entre aberturas — o modelo fica como presunção rotulada, sem ajuste local e sem excluí-lo: aviso e bolinha somem. Se as fontes ou a regra mudarem, ele volta a ser sondado.",
+      ] },
       chaves: { title: "Chaves de API e privacidade", intro: [
         "As chaves ficam no arquivo local do projeto: plugin/secrets/secrets-import.json. Ao abrir, o plugin copia os valores para o cofre seguro do sistema operacional (Windows Credential Manager) pelo serviço de segredos do OpenCode; o arquivo local não é apagado nem enviado a lugar nenhum. Se o cofre falhar, o plugin usa o próprio arquivo local.",
         "O painel mostra apenas se cada chave está configurada ou não — nunca o valor. Nenhuma chave é gravada no cache, em relatórios ou em logs do plugin.",
@@ -455,6 +471,13 @@ const PT = {
         "Para trocar uma chave, edite o arquivo local e reabra o OpenCode. Se estas chaves foram coladas em uma conversa de chat, vale a pena rotacioná-las depois nos sites dos provedores. Não compartilhe a pasta plugin/secrets.",
       ] },
       relatorio: { title: "Relatório da última atualização", none: "Nenhuma atualização feita nesta sessão ainda.", metaLine: "• {k}: última tentativa {a} · último sucesso {s}{err}" },
+      faq: { title: "Perguntas frequentes e solução de problemas", lines: [
+        "Lista vazia ou faltando um modelo? O universo do painel é o catálogo conectado do seu OpenCode (o mesmo do seletor de modelos). Confira se há um provedor conectado, limpe busca e filtros e clique em “Atualizar dados”. Um modelo que existe no OpenRouter ou nos benchmarks, mas não no seu catálogo, não aparece aqui.",
+        "O aviso de free tier não some? Clique em “Atualizar dados” e leia o motivo no aviso ou no relatório. Se faltar a chave do provedor, configure-a na seção “Chaves de API e privacidade” abaixo; se o provedor não respondeu (504/timeout), o painel tenta até 3 conferências e então presume gratuito sem excluir o modelo, limpando aviso e bolinha. Se o modelo mudou de grade, uma nova conferência resolve.",
+        "Os dados parecem antigos? Cada fonte atualiza sozinha no máximo uma vez por dia; “Atualizar dados” força na hora. Se uma fonte falhar, o último cache bom é mantido (nunca apagado) e a tela “Mais detalhes” mostra a data e o erro de cada uma. Sem internet, o painel continua utilizável com o cache local.",
+        "Os modelos locais do Ollama não aparecem? Eles exigem o Ollama em execução em http://localhost:11434. A aba “Locais” só existe quando ele responde, e é reconferida ao abrir o painel (no máximo a cada 15 min). Sem resposta, não há erro nem aba.",
+        "Onde ficam minhas chaves e o cache? As chaves vão para o cofre do sistema (com arquivo local em plugin/secrets/secrets-import.json) e nunca entram no cache, nos relatórios nem em logs; o painel mostra só se estão configuradas. O cache fica em plugin-data/modelos/cache.json e pode ser apagado para forçar uma coleta limpa.",
+      ] },
       limitacoes: { title: "Limitações e observações", lines: [
         "Artificial Analysis: hoje os índices de código e agente da API v2 gratuita vêm nulos; por isso a dimensão código usa principalmente a LMArena. Quando a AA passar a preencher esses índices, eles entram automaticamente na fórmula.",
         "Velocidade: é a média de tokens de saída por segundo medida pela Artificial Analysis, não uma medição deste painel. TTFT é o tempo médio até o primeiro token.",
@@ -988,13 +1011,23 @@ const EN = {
   help: {
     title: "Models panel help",
     back: "Back",
+    intro: "The main sections open with the screen. Click any block's title to expand or collapse its guidance — the chevron shows that the content opens downward.",
+    expand: "Expand",
+    collapse: "Collapse",
+    toggleHint: "Click to expand or collapse this section",
     sections: {
       escopo: { title: "What this panel shows", lines: [
         "The main list has ONLY the models in your OpenCode connected catalog (the same list the app's model picker uses). Currently {n} models: {or} via OpenRouter and {oc} from the OpenCode provider.",
         "Artificial Analysis, LMArena/Hugging Face, the public OpenRouter API and models.dev are only sources used to cross-reference benchmarks, pricing, context and capabilities with those models. A model that exists in those sources but is not in your connected catalog never appears here.",
-        "Tabs: All, Free (zero price in the catalog), Pay per use, Subscription/plan (only if a plan provider is connected), Connected, Favorites and Local (Ollama models, when Ollama responds).",
+        "Tabs: All, New (released in the last 15 days), Free (zero price in the catalog or free-tier rule), Pay per use, Subscription/plan (only if a plan provider is connected), Favorites and Local (Ollama models, when Ollama responds).",
         "The same model with different offers — free and paid, or the same model across several providers — becomes ONE card: the “Offers” pills pick which offer to use. The price, limits, id and score shown on the card always belong to the chosen offer; on a free model the zero price appears only in the footer, and the limits live in the box on the right.",
         "Local Ollama models (http://localhost:11434) appear in the “Local” tab, kept apart from the main list: cost US$ 0, a privacy note (they run on your machine) and context/capabilities taken from Ollama itself (/api/tags and /api/show). Variants of the same model with different context windows (e.g. 65k and 32k) are a single item; embedding models are marked EMBEDDING, never as chat. With no Ollama running, nothing changes and no error appears.",
+      ] },
+      uso: { title: "How to use the panel (quick guide)", lines: [
+        "Search and filters: the field at the top searches by name or ID (e.g. claude, gemini, :free). The provider filter uses tags: each click on a provider cycles include → exclude → neutral; a red tag means “hiding”. Combine it with minimum context, tools only, vision only and “Clear filters” to go back to everything.",
+        "Profile, scenario and tokens: the Profile defines what “quality” means to you (balanced, writing, coding, agent, research or quick & cheap). The Cost scenario and input/output tokens compute the estimated price and fit alerts (LIMITED / INFEASIBLE / LIMITS ?). The USD→BRL rate is manual and editable under Criteria, which also shows the formula and the efficient frontier.",
+        "Cards: when a model family has multiple offers, use the “Offers” pills (price, limits, id and score always follow the selected offer). “Copy ID” copies the full identifier, “Favorite” saves it to the Favorites tab, “Compare” lines up 2 to 3 models side by side and “Details” opens pricing, context, capabilities and source evidence.",
+        "“Use this model” switches the active session's composer after confirmation; with no open session, the panel lets you know. The PT/EN selector at the top changes the language, and “More details” opens the screen with the date and status of every source.",
       ] },
       fontes: { title: "Sources, dates and cache" },
       manual: { title: "What is automatic and what is manual", lines: [
@@ -1017,6 +1050,12 @@ const EN = {
         "Routers (openrouter/auto, fusion, pareto-code) show as PAY PER USE with the ROUTER · VARIABLE PRICE badge: the cost depends on the model the router picks on each call. They go last in the lowest-cost sort.",
         "On free models, the listed price stays visible in the card footer as the paid API reference and the limits live in the side box — without repeated trial/quota notices. Plan models show “uses plan allowance”.",
       ] },
+      freetier: { title: "Free tier and automatic verification", lines: [
+        "Curated rule (plugin/manual/freeConfig.js): all NVIDIA NIM models and the explicit Google AI Studio list appear as FREE / US$ 0 even when the catalog carries the paid API reference price. The panel never rewrites this file.",
+        "Once a day and on “Update data”, the rules are cross-checked against two public lists (Free-LLM and awesome-free-ai-coding, both MIT), restricted to your OpenCode's usable catalog: only selectable models become candidates. An id mentioned only by an external list never becomes a candidate, and no non-chat model (e.g. translation) is excluded for everyone.",
+        "Only what changed is verified with your optional keys (NVIDIA_API_KEY / GOOGLE_AI_STUDIO_API_KEY): a real 1-token call on NVIDIA (after querying /v1/models) or Google proves free access. Confirmed changes become local adjustments in the cache (freeVerify.overrides) and take effect in classification.",
+        "If a divergence stays pending or a key is missing, the “Update data” button gets a blinking dot and the warning shows the reason (e.g. “no response from provider (attempt 1/3)”). After 3 consecutive inconclusive checks — counter saved in the cache across panel opens — the model becomes a labeled assumption with no local adjustment and without excluding it: the dot and warning disappear. If sources or rules change, it is probed again.",
+      ] },
       chaves: { title: "API keys and privacy", intro: [
         "Keys live in the project's local file: plugin/secrets/secrets-import.json. On open, the plugin copies the values into the operating system's secure vault (Windows Credential Manager) through OpenCode's secrets service; the local file is never deleted or sent anywhere. If the system vault is unavailable, the plugin uses the local file directly.",
         "The panel only shows whether each key is configured — never the value. No key is written to the cache, reports or plugin logs.",
@@ -1024,6 +1063,13 @@ const EN = {
         "To change a key, edit the local file and reopen OpenCode. If you ever pasted your keys in a chat, consider rotating them on the providers' websites. Do not share the plugin/secrets folder.",
       ] },
       relatorio: { title: "Last update report", none: "No update in this session yet.", metaLine: "• {k}: last attempt {a} · last success {s}{err}" },
+      faq: { title: "FAQ and troubleshooting", lines: [
+        "Empty list or a missing model? The panel's universe is your OpenCode's connected catalog (the same list as the app's model picker). Check that a provider is connected, clear search and filters, and click “Update data”. A model that exists on OpenRouter or in the benchmarks but not in your catalog never appears here.",
+        "The free-tier warning won't go away? Click “Update data” and read the reason in the warning or the report. If the provider's key is missing, configure it under “API keys and privacy” below; if the provider did not answer (504/timeout), the panel tries up to 3 checks and then assumes free without excluding the model, clearing the dot and warning. If the model's grade changed, the next check resolves it.",
+        "Data looks old? Each source refreshes automatically at most once a day; “Update data” forces it now. If a source fails, the last good cache is kept (never wiped) and “More details” shows the date and error for each one. Offline, the panel keeps working on the local cache.",
+        "Local Ollama models don't show up? They require Ollama running at http://localhost:11434. The “Local” tab only exists when it answers, and is rechecked on panel open (at most once every 15 min). With no response, there is no error and no tab.",
+        "Where are my keys and cache? Keys go into the system vault (with a local file at plugin/secrets/secrets-import.json) and never enter the cache, reports or logs; the panel only shows whether each is configured. The cache lives at plugin-data/modelos/cache.json and can be deleted to force a clean collection.",
+      ] },
       limitacoes: { title: "Limitations and notes", lines: [
         "Artificial Analysis: today the code and agent indexes of the free v2 API come back null; that is why the code dimension relies mostly on LMArena. When AA starts publishing those indexes, they enter the formula automatically.",
         "Speed: it is the average output tokens per second measured by Artificial Analysis, not a measurement by this panel. TTFT is the average time to the first token.",
