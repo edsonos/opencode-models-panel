@@ -1034,8 +1034,12 @@ function sourceChips(ui, S, data) {
   else if (cat.source === "models.list") chip(fill(S.status.chips.catalogList, { n: data.models.length, date: catDate }));
   else if (cat.source === "seed") chip(fill(S.status.chips.catalogSeed, { date: catDate }), "warning");
   else chip(S.status.chips.catalogNone, "warning");
-  if (data.aa.fetchedAt) chip(fill(S.status.chips.aa, { n: data.aa.count || 0, date: fmt.fmtDate(data.aa.fetchedAt) }));
-  else chip(S.status.chips.aaNone, "warning");
+  if (data.aa.fetchedAt) {
+    chip(
+      fill(data.aa.stale ? S.status.chips.aaStale : S.status.chips.aa, { n: data.aa.count || 0, date: fmt.fmtDate(data.aa.fetchedAt) }),
+      data.aa.stale ? "warning" : "subtle"
+    );
+  } else chip(S.status.chips.aaNone, "warning");
   if (data.lm.date) chip(fill(data.lm.source === "embutido" ? S.status.chips.lmEmb : S.status.chips.lm, { date: fmt.fmtIsoDate(data.lm.date) }));
   else chip(S.status.chips.lmNone, "warning");
   if (data.md.fetchedAt) chip(fill(S.status.chips.md, { date: fmt.fmtDate(data.md.fetchedAt) }));

@@ -685,6 +685,7 @@ function buildViewModel(opts) {
       fetchedAt: aaFetchedAt,
       indexVersion: cache.aa && cache.aa.indexVersion ? cache.aa.indexVersion : null,
       count: aaRows.length,
+      stale: !!(cache.aa && cache.aa.stale),
     },
     or: { fetchedAt: cache.openrouter && cache.openrouter.fetchedAt ? cache.openrouter.fetchedAt : null },
     md: { fetchedAt: cache.modelsdev && cache.modelsdev.fetchedAt ? cache.modelsdev.fetchedAt : null },

@@ -8,7 +8,7 @@ const { fetchAa } = require("./aa.js");
 const { fetchLmarena } = require("./lmarena.js");
 const ollama = require("./ollama.js");
 const { DAY_MS, deepClone, numOrNull } = require("./util.js");
-const { fmtIsoDate } = require("./format.js");
+const { fmtIsoDate, fmtDate, fmtDateTime } = require("./format.js");
 const { PT, fill } = require("./i18n.js");
 
 const SECRET_NAMES = {
@@ -224,10 +224,19 @@ async function fetchModelsDev(http, neededKeys, nowMs) {
   return { fetchedAt: nowMs, byKey: byKey };
 }
 
-/** Uma fonte está "vencida"? */
+/** Quanto tempo falta (ms) para uma fonte em 429 poder ser tentada de novo. */
+function rateLimitWait(meta, nowMs) {
+  const until = meta && meta.rateLimitUntil;
+  return until && until > nowMs ? until - nowMs : 0;
+}
+
+/** Uma fonte está "vencida"? Respeita Retry-After mesmo no botão "Atualizar dados". */
 function isDue(meta, nowMs, force, auto) {
+  if (rateLimitWait(meta, nowMs) > 0) return false;
   if (force) return true;
   if (!meta) return true;
+  // Cota baixa (X-RateLimit-Remaining): espaça as atualizações automáticas sem bloquear o botão manual.
+  if (auto && meta.autoDeferUntil && nowMs < meta.autoDeferUntil) return false;
   const lastSuccess = meta.lastSuccess || 0;
   if (lastSuccess && nowMs - lastSuccess <= DAY_MS) return false;
   // nunca deu certo (ou passou de 24 h): na atualização automática, evita insistir logo após uma falha
@@ -407,7 +416,16 @@ async function runRefresh(opts) {
 
   // ---------------- 4) Artificial Analysis ----------------
   if (wanted("aa")) {
-    if (isDue(work.meta.aa, now(), force, auto)) {
+    const waitMs = rateLimitWait(work.meta.aa, now());
+    if (waitMs > 0) {
+      // 429 com Retry-After (ou janela fixa de 24 h): não tenta nem abrindo nem no botão.
+      report.push({
+        id: "aa",
+        label: LBL("aa"),
+        status: "aguardando",
+        detail: fill(S.aaWaiting, { time: fmtDateTime(work.meta.aa.rateLimitUntil) }),
+      });
+    } else if (isDue(work.meta.aa, now(), force, auto)) {
       progress("aa", S.progress.aa);
       let key = null;
       try {
@@ -431,17 +449,44 @@ async function runRefresh(opts) {
       } else {
         try {
           const r = await withTimeout(fetchAa(opts.http, key, { now: now, wait: opts.netWait || wait }), to.aa, "Artificial Analysis");
-          work.aa = { fetchedAt: r.fetchedAt, indexVersion: r.indexVersion, rows: r.rows };
-          work.meta.aa = { lastAttempt: now(), lastSuccess: now(), status: "ok", error: null, count: r.rows.length };
+          const rate = r.rate || {};
+          work.aa = { fetchedAt: r.fetchedAt, indexVersion: r.indexVersion, rows: r.rows, stale: false };
+          work.meta.aa = {
+            lastAttempt: now(),
+            lastSuccess: now(),
+            status: "ok",
+            error: null,
+            count: r.rows.length,
+            rateLimitRemaining: rate.remaining != null ? rate.remaining : null,
+            rateLimitResetAt: rate.resetAt || null,
+            rateLimitUntil: null,
+            autoDeferUntil: r.autoDeferUntil || null,
+          };
           report.push({ id: "aa", label: LBL("aa"), status: "ok", detail: fill(S.aaOk, { n: r.rows.length, v: r.indexVersion || "?" }) });
         } catch (e) {
           const msg = safeMessage(e);
-          work.meta.aa = Object.assign({}, work.meta.aa || {}, { lastAttempt: now(), status: "error", error: msg });
-          report.push({ id: "aa", label: LBL("aa"), status: "falhou", detail: msg + (work.aa ? S.keptPrev : "") });
+          const rate = e && e.rate ? e.rate : null;
+          const until = rate && rate.retryAfterUntil ? rate.retryAfterUntil : e && e.status === 429 ? now() + DAY_MS : null;
+          const prev = work.meta.aa || {};
+          work.meta.aa = Object.assign({}, prev, {
+            lastAttempt: now(),
+            lastSuccess: prev.lastSuccess || (work.aa && work.aa.fetchedAt) || null,
+            status: "error",
+            error: msg,
+            rateLimitUntil: until || null,
+            rateLimitRemaining: rate && rate.remaining != null ? rate.remaining : prev.rateLimitRemaining != null ? prev.rateLimitRemaining : null,
+            rateLimitResetAt: (rate && rate.resetAt) || prev.rateLimitResetAt || null,
+          });
+          // Último cache bom é mantido e marcado como antigo, com a data do último sucesso.
+          if (work.aa) work.aa.stale = true;
+          const kept = work.aa ? fill(S.keptPrevStale, { date: fmtDate(work.aa.fetchedAt) }) : "";
+          const waiting = until ? " · " + fill(S.aaWaitUntil, { time: fmtDateTime(until) }) : "";
+          report.push({ id: "aa", label: LBL("aa"), status: "falhou", detail: msg + kept + waiting });
         }
       }
     } else {
-      report.push({ id: "aa", label: LBL("aa"), status: "ignorado", detail: S.inDate });
+      const defer = auto && work.meta.aa && work.meta.aa.autoDeferUntil && now() < work.meta.aa.autoDeferUntil;
+      report.push({ id: "aa", label: LBL("aa"), status: "ignorado", detail: defer ? fill(S.aaSpacing, { time: fmtDateTime(work.meta.aa.autoDeferUntil) }) : S.inDate });
     }
   }
   stepIndex++;
@@ -520,6 +565,7 @@ module.exports = {
   fetchOpenRouter,
   trimMdModel,
   fetchModelsDev,
+  rateLimitWait,
   isDue,
   needsAutoUpdate,
   runRefresh,

@@ -9,12 +9,12 @@ com preço, contexto, capacidades e benchmarks — e explica cada recomendação
 
 [English](README.md) · **Português (Brasil)**
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.15.1-8a5cf6)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.16.0-8a5cf6)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-2ea043)
-![Testes](https://img.shields.io/badge/testes-150%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-155%20passando-brightgreen)
 
 ![Painel de Modelos em português](docs/screenshots/pt-list.png)
 
@@ -208,7 +208,7 @@ a pasta. O cache pode ser apagado de `plugin-data/modelos` — nada mais fica pa
 ## Desenvolvimento
 
 ```bash
-node tests/run-tests.js   # 150 testes de unidade
+node tests/run-tests.js   # 155 testes de unidade
 node tests/smoke.js       # revisão completa sobre o cache local real
 ```
 

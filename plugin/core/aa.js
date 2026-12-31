@@ -3,6 +3,8 @@
 // Artificial Analysis — API v2 gratuita (tier "free").
 // 5 páginas de 200 modelos (~828). Limite de 100 requisições por dia por chave.
 // Guardamos só o necessário: índices, velocidade, TTFT e preço de referência.
+// Em 429 não há retry: preservar cota e respeitar Retry-After / X-RateLimit-* é mais
+// importante do que insistir dentro da mesma janela fixa de 24 h.
 
 const { sourceKeys, parseName } = require("./normalize.js");
 const { numOrNull } = require("./util.js");
@@ -155,9 +157,49 @@ function statusMessage(status) {
   return "HTTP " + status;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const LOW_REMAINING = 15; // ~3 atualizações completas de 5 GETs
+const SPACING_MS = 6 * 60 * 60 * 1000;
+
+function headerValue(resp, name) {
+  const h = resp && resp.headers;
+  if (!h) return null;
+  if (typeof h.get === "function") {
+    const v = h.get(name) || h.get(String(name).toLowerCase());
+    return v == null ? null : String(v);
+  }
+  const lower = String(name).toLowerCase();
+  for (const k of Object.keys(h)) {
+    if (String(k).toLowerCase() === lower) return h[k] == null ? null : String(h[k]);
+  }
+  return null;
+}
+
+function parseEpochOrDelta(value, nowMs) {
+  if (value == null) return null;
+  const s = String(value).trim();
+  if (/^\d+(\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    if (n < 1e7) return nowMs + n * 1000; // segundos a partir de agora
+    return n > 1e12 ? n : n * 1000; // epoch em ms ou s
+  }
+  const d = Date.parse(s); // HTTP-date
+  return Number.isFinite(d) ? d : null;
+}
+
+/** Lê Retry-After e X-RateLimit-Remaining/Reset de uma resposta (quando o host expuser headers). */
+function parseRateHeaders(resp, nowMs) {
+  const rem = headerValue(resp, "X-RateLimit-Remaining");
+  const remaining = rem != null && /^\d+$/.test(rem.trim()) ? Number(rem.trim()) : null;
+  const resetAt = parseEpochOrDelta(headerValue(resp, "X-RateLimit-Reset"), nowMs);
+  const retryAfterUntil = parseEpochOrDelta(headerValue(resp, "Retry-After"), nowMs);
+  return { remaining: remaining, resetAt: resetAt, retryAfterUntil: retryAfterUntil };
+}
+
 /**
- * Busca todas as páginas do tier gratuito da API v2 (5 páginas de 200).
- * Lança Error com mensagem legível em caso de falha (o cache anterior é mantido pelo chamador).
+ * Busca todas as páginas do tier gratuito da API v2 (hoje 5 páginas de 200).
+ * Em 429 para na hora (sem retry, sem gastar mais requisições da janela) e devolve
+ * no erro `err.rate` com Retry-After / X-RateLimit-*; o cache anterior é mantido pelo chamador.
  */
 async function fetchAa(http, apiKey, deps) {
   const wait = (deps && deps.wait) || delay;
@@ -166,6 +208,8 @@ async function fetchAa(http, apiKey, deps) {
   let page = 1;
   let totalPages = 1;
   let indexVersion = null;
+  let lastRate = null;
+  let requests = 0;
   for (; page <= totalPages && page <= 8; page++) {
     const url = "https://artificialanalysis.ai/api/v2/language/models/free?page=" + page;
     let resp = null;
@@ -177,19 +221,36 @@ async function fetchAa(http, apiKey, deps) {
       } catch (e) {
         resp = null;
       }
+      requests++;
+      const rate = parseRateHeaders(resp, clock());
+      lastRate = rate;
       if (resp && resp.ok && resp.json) {
         ok = true;
         break;
       }
       const status = resp ? resp.status : 0;
       message = statusMessage(status);
-      if (status === 429 || status === 0 || status >= 500) {
-        await wait(1000 * Math.pow(2, attempt));
+      if (status === 429) {
+        // Janela fixa de 24 h: insistir só consome o resto da cota.
+        const until = rate.retryAfterUntil || rate.resetAt || clock() + DAY_MS;
+        const err = new Error(message + " — nova tentativa após " + new Date(until).toISOString());
+        err.status = 429;
+        err.rate = Object.assign({}, rate, { retryAfterUntil: until });
+        err.requests = requests;
+        throw err;
+      }
+      if (status === 0 || status >= 500) {
+        if (attempt < 2) await wait(1000 * Math.pow(2, attempt));
         continue;
       }
       break;
     }
-    if (!ok) throw new Error(message);
+    if (!ok) {
+      const err = new Error(message);
+      err.rate = lastRate;
+      err.requests = requests;
+      throw err;
+    }
     const body = resp.json;
     if (indexVersion == null && body.intelligence_index_version != null) indexVersion = String(body.intelligence_index_version);
     const data = Array.isArray(body.data) ? body.data : [];
@@ -198,16 +259,31 @@ async function fetchAa(http, apiKey, deps) {
     if (!data.length) break;
   }
   if (!rows.length) throw new Error("resposta vazia");
-  return { rows: rows, indexVersion: indexVersion, fetchedAt: clock() };
+  const at = clock();
+  const remaining = lastRate && lastRate.remaining != null ? lastRate.remaining : null;
+  return {
+    rows: rows,
+    indexVersion: indexVersion,
+    fetchedAt: at,
+    requests: requests,
+    rate: lastRate,
+    autoDeferUntil: remaining != null && remaining <= LOW_REMAINING ? at + SPACING_MS : null,
+  };
 }
 
 module.exports = {
   AA_COLS,
+  AA_EVAL_FIELDS,
+  DAY_MS,
+  LOW_REMAINING,
+  SPACING_MS,
   rowFromApi,
   rowToObject,
   buildAaIndex,
   matchAa,
   buildAaDistributions,
+  headerValue,
+  parseRateHeaders,
   fetchAa,
   parseName,
 };

@@ -2840,9 +2840,9 @@ test("interface: aba Locais sem 'Copiar ID', com dimensões no subcard e capacid
 // 7. Coleta, cache, prazo de 24 h e falhas
 // ---------------------------------------------------------------------------
 
-function resp(json, status) {
+function resp(json, status, headers) {
   const s = status == null ? 200 : status;
-  return { ok: s >= 200 && s < 300, status: s, headers: {}, text: JSON.stringify(json), json: json };
+  return { ok: s >= 200 && s < 300, status: s, headers: headers || {}, text: JSON.stringify(json), json: json };
 }
 
 function fakeHttp(handler) {
@@ -3216,6 +3216,21 @@ test("saúde: resolve alias ~latest só para alvo concreto publicado pelo OpenRo
   eq(health.resolveOpenRouterTarget(mk("~alvo-invalido-latest"), orById), null, "slug inválido não é aceito");
   eq(health.resolveOpenRouterTarget(mk("~self-latest"), orById), null, "alvo igual ao alias não é aceito");
   eq(health.resolveOpenRouterTarget(mk("openai/gpt-6.3-astra"), orById), null, "modelo concreto não passa por resolução");
+});
+
+test("AA: lê Retry-After e X-RateLimit-Remaining/Reset (segundos, epoch ou HTTP-date)", () => {
+  const now = 1798760000000;
+  const r = aa.parseRateHeaders(
+    { headers: { "Retry-After": "3600", "X-RateLimit-Remaining": "7", "X-RateLimit-Reset": String(Math.floor((now + 7200 * 1000) / 1000)) } },
+    now
+  );
+  eq(r.retryAfterUntil, now + 3600 * 1000, "Retry-After em segundos vira instante absoluto");
+  eq(r.remaining, 7);
+  eq(r.resetAt, now + 7200 * 1000, "X-RateLimit-Reset em epoch segundos");
+  const httpDate = new Date(now + 1800 * 1000).toUTCString();
+  eq(aa.parseRateHeaders({ headers: { "Retry-After": httpDate, "X-RateLimit-Reset": "600" } }, now).retryAfterUntil, now + 1800 * 1000, "HTTP-date");
+  eq(aa.parseRateHeaders({ headers: { "X-RateLimit-Reset": "600" } }, now).resetAt, now + 600 * 1000, "reset em delta segundos");
+  eq(aa.parseRateHeaders({ headers: {} }, now).remaining, null, "sem cabeçalho não inventa número");
 });
 
 async function runTestsAsync() {
@@ -4142,6 +4157,141 @@ async function runTestsAsync() {
     });
     eq(http.calls.length, 0, "sem alvo verificável no catálogo, nenhum GET é enviado");
     eq(res.state.byKey["openrouter/" + aliasId], undefined, "sem dado inventado");
+  });
+
+  // -------------------------------------------------------------------------
+  // 18. Cota da Artificial Analysis (429, Retry-After, X-RateLimit-*)
+  // -------------------------------------------------------------------------
+  const AA_NOW = 1798760000000;
+  const AA_DAY = 24 * 60 * 60 * 1000;
+  const aaGoodCache = () =>
+    makeCache({
+      aa: { fetchedAt: AA_NOW - 2 * AA_DAY, indexVersion: "5.1", rows: aaRows },
+      meta: { aa: { lastAttempt: AA_NOW - 2 * AA_DAY, lastSuccess: AA_NOW - 2 * AA_DAY, status: "ok", count: aaRows.length } },
+    });
+  const aaRefreshOpts = (http, cache, nowMs) => ({
+    only: ["aa"],
+    force: true,
+    auto: false,
+    cache: cache,
+    http: http,
+    now: () => nowMs,
+    wait: async () => {},
+    getSecret: async (name) => (name === "ARTIFICIAL_ANALYSIS_API_KEY" ? "sk-aa-teste" : null),
+    strings: i18n.PT.refresh,
+  });
+  const aaPage = (headers) =>
+    resp(
+      {
+        tier: "free",
+        intelligence_index_version: 5.1,
+        pagination: { page: 1, page_size: 200, total_pages: 1, has_more: false },
+        data: [
+          {
+            id: "1",
+            name: "Alpha Um (Max)",
+            model_creator: { name: "Acme" },
+            evaluations: { artificial_analysis_intelligence_index: 60, artificial_analysis_coding_index: null, artificial_analysis_agentic_index: null },
+            performance_v3: { mean_output_tokens_per_second: 50, mean_time_to_first_token_seconds: 1.1 },
+            pricing: { price_1m_input_tokens: 8, price_1m_output_tokens: 40 },
+            release_date: "2026-01-01",
+          },
+        ],
+      },
+      200,
+      headers
+    );
+
+  await testAsync("AA: 429 preserva o último cache bom, marca como antigo e não faz retry", async () => {
+    const calls = [];
+    const http = fakeHttp((req) => {
+      calls.push(req);
+      return resp({}, 429, { "Retry-After": "3600", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": String(Math.floor((AA_NOW + 3600 * 1000) / 1000)) });
+    });
+    const r = await sources.runRefresh(aaRefreshOpts(http, aaGoodCache(), AA_NOW));
+    eq(calls.length, 1, "em 429 não há retry (não gasta o resto da cota)");
+    eq(r.cache.aa.rows, aaRows, "último cache bom da AA é mantido, não vira null");
+    eq(r.cache.aa.fetchedAt, AA_NOW - 2 * AA_DAY, "data da última busca bem-sucedida preservada");
+    eq(r.cache.aa.stale, true, "marcado como antigo");
+    eq(r.cache.meta.aa.lastSuccess, AA_NOW - 2 * AA_DAY);
+    eq(r.cache.meta.aa.rateLimitUntil, AA_NOW + 3600 * 1000, "Retry-After gravado como instante de bloqueio");
+    eq(r.cache.meta.aa.rateLimitRemaining, 0);
+    const entry = r.report.find((x) => x.id === "aa");
+    eq(entry.status, "falhou");
+    assert(entry.detail.indexOf("antigo") >= 0, "relatório diz que o cache anterior foi mantido como antigo");
+    assert(entry.detail.indexOf(i18n.PT.refresh.aaWaitUntil.split("{")[0]) >= 0, "relatório avisa até quando não tentar de novo");
+    const view = catalog.buildViewModel({ cache: r.cache, manual: manual, now: AA_NOW });
+    assert(view.byKey.get("openrouter/acme/alpha-um").bench.speed != null, "velocidade/benchmarks continuam no painel");
+    eq(view.aa.stale, true);
+    for (const S of [i18n.PT, i18n.EN]) {
+      const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "atualizacao", { strings: S }));
+      assert(collectTexts(tree).some((t) => t.indexOf(S.status.chips.aaStale.split("{")[0]) === 0), "chip mostra AA antigo com a data");
+    }
+  });
+
+  await testAsync("AA: Retry-After é respeitado na abertura e em Atualizar dados, e libera depois", async () => {
+    const calls = [];
+    const http429 = fakeHttp((req) => {
+      calls.push(req);
+      return resp({}, 429, { "Retry-After": "3600" });
+    });
+    const r = await sources.runRefresh(aaRefreshOpts(http429, aaGoodCache(), AA_NOW));
+    eq(sources.isDue(r.cache.meta.aa, AA_NOW + 1000, false, true), false, "AA não vence durante a espera");
+    const aaMeta = r.cache.meta.aa;
+    for (const id of sources.SOURCE_IDS) r.cache.meta[id] = { lastSuccess: AA_NOW, lastAttempt: AA_NOW, status: "ok" };
+    r.cache.meta.aa = Object.assign({}, aaMeta, { lastSuccess: AA_NOW - 2 * AA_DAY });
+    eq(sources.needsAutoUpdate(r.cache, AA_NOW + 1000), false, "abertura do painel não dispara nova tentativa durante a espera");
+    eq(sources.rateLimitWait(r.cache.meta.aa, AA_NOW + 1000), 3599000);
+
+    const httpForced = fakeHttp((req) => {
+      calls.push(req);
+      return aaPage();
+    });
+    const r2 = await sources.runRefresh(aaRefreshOpts(httpForced, r.cache, AA_NOW + 60000));
+    eq(calls.length, 1, "botão Atualizar dados também não chama a AA antes do fim da espera");
+    const entry = r2.report.find((x) => x.id === "aa");
+    eq(entry.status, "aguardando");
+    assert(entry.detail.indexOf(i18n.PT.refresh.aaWaiting.split("{")[0]) >= 0, "relatório avisa que aguarda a janela com horário");
+    assert(entry.detail.indexOf(fmt.fmtDateTime(AA_NOW + 3600 * 1000)) >= 0, "horário do fim da espera aparece");
+
+    const r3 = await sources.runRefresh(aaRefreshOpts(httpForced, r.cache, AA_NOW + 3600 * 1000 + 1000));
+    eq(calls.length, 2, "após Retry-After a busca é tentada de novo");
+    eq(r3.cache.meta.aa.status, "ok");
+    eq(r3.cache.aa.stale, false, "sucesso limpa a marcação de antigo");
+    eq(r3.cache.aa.fetchedAt, AA_NOW + 3600 * 1000 + 1000);
+  });
+
+  await testAsync("AA: X-RateLimit-Remaining baixo espaça só as atualizações automáticas", async () => {
+    const headers = { "X-RateLimit-Remaining": "8", "X-RateLimit-Reset": String(Math.floor((AA_NOW + 6 * 3600 * 1000) / 1000)) };
+    const http = fakeHttp(() => aaPage(headers));
+    const r = await sources.runRefresh(aaRefreshOpts(http, aaGoodCache(), AA_NOW));
+    eq(r.cache.meta.aa.rateLimitRemaining, 8, "restante guardado no cache");
+    eq(r.cache.meta.aa.rateLimitResetAt, AA_NOW + 6 * 3600 * 1000, "reset guardado no cache");
+    eq(r.cache.meta.aa.autoDeferUntil, AA_NOW + aa.SPACING_MS, "cota baixa espaça a próxima automática");
+    eq(sources.isDue(r.cache.meta.aa, AA_NOW + 1000, false, true), false, "automática não gasta o resto da cota numa tacada");
+    eq(sources.isDue(r.cache.meta.aa, AA_NOW + 25 * 3600 * 1000, false, true), true, "após 24 h e o espaçamento a automática volta a valer");
+    eq(sources.isDue(r.cache.meta.aa, AA_NOW + 1000, true, false), true, "botão Atualizar dados continua disponível");
+  });
+
+  await testAsync("outras fontes: erro de atualização também mantém o último cache bom", async () => {
+    const good = aaGoodCache();
+    good.openrouter = { fetchedAt: AA_NOW - 1000, byId: { "acme/alpha-um": { name: "Acme: Alpha Um" } } };
+    good.modelsdev = { fetchedAt: AA_NOW - 1000, byKey: { "openrouter/acme/alpha-um": { tools: true } } };
+    good.lmarena = { fetchedAt: AA_NOW - 1000, categories: lmMini.categories };
+    const http = fakeHttp(() => resp({}, 500));
+    const r = await sources.runRefresh({
+      only: ["openrouter", "modelsdev", "lmarena"],
+      force: true,
+      auto: false,
+      cache: good,
+      http: http,
+      now: () => AA_NOW,
+      getSecret: async () => null,
+    });
+    eq(r.cache.openrouter, good.openrouter, "OpenRouter mantém cache anterior");
+    eq(r.cache.modelsdev, good.modelsdev, "models.dev mantém cache anterior");
+    eq(r.cache.lmarena, good.lmarena, "LMArena mantém cache anterior");
+    assert(r.report.every((x) => x.status === "falhou"), "todas registraram falha sem apagar dados");
   });
 }
 

@@ -155,7 +155,7 @@ Sem correspondência (etapas 1–4), o cartão mostra **“sem dados de ranking�
 
 ## 11. Limitações conhecidas
 
-- A AA mede velocidade por conta própria; o painel apenas exibe a média dela.
+- A AA mede velocidade por conta própria; o painel apenas exibe a média dela. A cota gratuita é de 100 requisições / 24 h (janela fixa), consumidas a 5 por atualização completa (5 páginas de 200). Em 429 o painel para sem retry, mantém o último cache bom marcado como antigo e aguarda `Retry-After` (ou 24 h se o cabeçalho não vier); com `X-RateLimit-Remaining ≤ 15`, as atualizações automáticas são espaçadas em 6 h. Parar de paginar antes do fim pouparia GETs, mas reduziria a base de percentis usada na seção 1 e tornaria as notas inconsistentes entre atualizações.
 - A LMArena mede preferência humana (Elo) e tarefas de agente (score); não é prova objetiva.
 - Preço e contexto exibidos são os do catálogo do OpenCode; divergências das demais fontes do mesmo id viram aviso.
 - A confiança da evidência é heurística (seção 6) e **não** muda os pesos de nada.
