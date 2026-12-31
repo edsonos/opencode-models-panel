@@ -9,7 +9,8 @@ com preço, contexto, capacidades e benchmarks — e explica cada recomendação
 
 [English](README.md) · **Português (Brasil)**
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.16.0-8a5cf6)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.17.0-8a5cf6)
+[![npm](https://img.shields.io/npm/v/opencode-models-panel?color=cb3837)](https://www.npmjs.com/package/opencode-models-panel)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
@@ -38,6 +39,25 @@ OpenRouter e models.dev nunca adicionam modelos — só enriquecem os que você 
 
 Requisito: [OpenCode Desktop](https://opencode.ai) (contrato de plugin GUI 1.22+).
 
+### Pelo npm (recomendado)
+
+```bash
+opencode plugin add opencode-models-panel
+```
+
+Reinicie o OpenCode Desktop e habilite o plugin quando o app pedir
+(permissões: `network` para as APIs públicas e `secrets` para o cofre do sistema).
+Clique em **Modelos** na barra lateral. Sem comandos, sem contas, sem telemetria.
+
+Para atualizar ou remover uma instalação pelo npm:
+
+```bash
+opencode plugin update opencode-models-panel
+opencode plugin remove opencode-models-panel
+```
+
+### Clone local (alternativa)
+
 1. Clone ou baixe este repositório em qualquer pasta, ex. `C:\IA\opencode-models-panel`.
 2. Acrescente a pasta do plugin ao `opencode.jsonc` global
    (normalmente `~/.config/opencode/opencode.jsonc`):
@@ -50,7 +70,7 @@ Requisito: [OpenCode Desktop](https://opencode.ai) (contrato de plugin GUI 1.22+
 
 3. Reinicie o OpenCode Desktop e habilite o plugin quando o app pedir
    (permissões: `network` para as APIs públicas e `secrets` para o cofre do sistema).
-4. Clique em **Modelos** na barra lateral. Sem comandos, sem contas, sem telemetria.
+4. Clique em **Modelos** na barra lateral.
 
 ## Recursos
 
@@ -177,7 +197,8 @@ Falha de fonte nunca apaga dado bom. Detalhes em [`docs/fontes.md`](docs/fontes.
 <details>
 <summary><strong>Chaves de API opcionais</strong></summary>
 
-O painel funciona de fábrica com dados públicos. As chaves abaixo são opcionais:
+O painel funciona de fábrica com dados públicos, **sem nenhuma chave configurada**.
+Todas as chaves abaixo são opcionais:
 
 | Chave | Desbloqueia | Onde conseguir |
 | --- | --- | --- |
@@ -187,10 +208,13 @@ O painel funciona de fábrica com dados públicos. As chaves abaixo são opciona
 | `GOOGLE_AI_STUDIO_API_KEY` | Confirmação de mudança no free tier do Google | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | `NVIDIA_API_KEY` | Confirmação de mudança no free tier da NVIDIA | [build.nvidia.com](https://build.nvidia.com) |
 
-Para configurar: copie `plugin/secrets/secrets-import.example.json` para
-`plugin/secrets/secrets-import.json`, cole as chaves e reabra o OpenCode. Os valores vão
-para o **cofre seguro do sistema**; o arquivo local fica fora do Git e nunca é enviado a
-lugar nenhum. A Ajuda mostra só **configurada / não configurada** — nunca o valor.
+Hoje a configuração é feita pelo arquivo `plugin/secrets/secrets-import.json` de uma
+**instalação local** deste repositório: copie
+`plugin/secrets/secrets-import.example.json` para `plugin/secrets/secrets-import.json`,
+cole as chaves e reabra o OpenCode. Os valores vão para o **cofre seguro do sistema**; o
+arquivo local fica fora do Git e nunca é enviado a lugar nenhum. Esse caminho só vale
+para a instalação local — para quem instala pelo npm, configurar essas chaves ainda não é
+prático. A Ajuda mostra só **configurada / não configurada** — nunca o valor.
 
 </details>
 
@@ -202,8 +226,10 @@ sistema. "Usar este modelo" só troca o modelo da sessão ativa, após confirma�
 
 ## Desinstalar
 
-Desligue em **Configurações › Plugins**, remova a entrada do `opencode.jsonc` ou apague
-a pasta. O cache pode ser apagado de `plugin-data/modelos` — nada mais fica para trás.
+Para instalação pelo npm, rode `opencode plugin remove opencode-models-panel`. Para clone
+local, desligue em **Configurações › Plugins** e remova a entrada do `opencode.jsonc` ou
+apague a pasta. O cache pode ser apagado de `plugin-data/modelos` — nada mais fica para
+trás.
 
 ## Desenvolvimento
 

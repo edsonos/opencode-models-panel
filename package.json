@@ -1,0 +1,40 @@
+{
+  "name": "opencode-models-panel",
+  "version": "1.17.0",
+  "description": "Models panel plugin for OpenCode Desktop: browse, cost and compare the AI models you can actually use.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/edsonos/opencode-models-panel.git"
+  },
+  "homepage": "https://github.com/edsonos/opencode-models-panel#readme",
+  "bugs": {
+    "url": "https://github.com/edsonos/opencode-models-panel/issues"
+  },
+  "keywords": [
+    "ai-models",
+    "artificial-analysis",
+    "benchmarks",
+    "llm-pricing",
+    "lmarena",
+    "model-comparison",
+    "modelsdev",
+    "opencode",
+    "opencode-plugin",
+    "openrouter"
+  ],
+  "exports": {
+    "./gui-experimental": "./plugin/plugin.toml"
+  },
+  "files": [
+    "plugin/",
+    "README.pt-BR.md",
+    "!plugin/secrets/secrets-import.json"
+  ],
+  "scripts": {
+    "test": "node tests/run-tests.js"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

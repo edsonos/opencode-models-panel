@@ -9,7 +9,8 @@ with pricing, context, capabilities and benchmarks — and explains every recomm
 
 **English** · [Português (Brasil)](README.pt-BR.md)
 
-![Version](https://img.shields.io/badge/version-1.16.0-8a5cf6)
+![Version](https://img.shields.io/badge/version-1.17.0-8a5cf6)
+[![npm](https://img.shields.io/npm/v/opencode-models-panel?color=cb3837)](https://www.npmjs.com/package/opencode-models-panel)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
@@ -38,6 +39,25 @@ LMArena, OpenRouter and models.dev never add models — they only enrich the one
 
 Requires [OpenCode Desktop](https://opencode.ai) (GUI plugin contract 1.22+).
 
+### From npm (recommended)
+
+```bash
+opencode plugin add opencode-models-panel
+```
+
+Restart OpenCode Desktop and enable the plugin when prompted
+(permissions: `network` for the public APIs, `secrets` for the system vault).
+Click **Models** in the sidebar. No commands, no accounts, no telemetry.
+
+To update or remove a package installed from npm:
+
+```bash
+opencode plugin update opencode-models-panel
+opencode plugin remove opencode-models-panel
+```
+
+### Local clone (alternative)
+
 1. Clone or download this repository anywhere, e.g. `C:\IA\opencode-models-panel`.
 2. Add the plugin folder to your global `opencode.jsonc`
    (usually `~/.config/opencode/opencode.jsonc`):
@@ -50,7 +70,7 @@ Requires [OpenCode Desktop](https://opencode.ai) (GUI plugin contract 1.22+).
 
 3. Restart OpenCode Desktop and enable the plugin when prompted
    (permissions: `network` for the public APIs, `secrets` for the system vault).
-4. Click **Models** in the sidebar. No commands, no accounts, no telemetry.
+4. Click **Models** in the sidebar.
 
 ## Features
 
@@ -176,7 +196,8 @@ A source failure never erases good data. Details in [`docs/fontes.md`](docs/font
 <details>
 <summary><strong>Optional API keys</strong></summary>
 
-The panel works out of the box with public data. These keys are optional:
+The panel works out of the box with public data, with **no keys configured**. All keys
+below are optional:
 
 | Key | Unlocks | Where to get it |
 | --- | --- | --- |
@@ -186,10 +207,13 @@ The panel works out of the box with public data. These keys are optional:
 | `GOOGLE_AI_STUDIO_API_KEY` | Free-tier change confirmation for Google | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | `NVIDIA_API_KEY` | Free-tier change confirmation for NVIDIA | [build.nvidia.com](https://build.nvidia.com) |
 
-To configure: copy `plugin/secrets/secrets-import.example.json` to
+Today, keys are configured through `plugin/secrets/secrets-import.json` in a **local
+clone** of this repository: copy `plugin/secrets/secrets-import.example.json` to
 `plugin/secrets/secrets-import.json`, paste your keys and reopen OpenCode. Values go to
 the **system secure vault**; the local file stays out of Git and is never sent anywhere.
-Help shows only **configured / not configured** — never the value.
+That route only works for the local installation — for a package installed from npm,
+configuring these keys is not practical yet. Help shows only **configured / not
+configured** — never the value.
 
 </details>
 
@@ -201,7 +225,8 @@ above. Your model list and cache stay on your machine; your keys, in the system 
 
 ## Uninstall
 
-Turn it off in **Settings › Plugins**, remove the entry from `opencode.jsonc`, or delete
+If installed from npm, run `opencode plugin remove opencode-models-panel`. For a local clone,
+turn it off in **Settings › Plugins** and remove the entry from `opencode.jsonc`, or delete
 the folder. The cache can be deleted from `plugin-data/modelos` — nothing else is left
 behind.
 
