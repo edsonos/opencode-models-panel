@@ -2,18 +2,18 @@
 
 **[English](README.md)** | [Português (Brasil)](README.pt-BR.md)
 
-**Current version: 1.8.2** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
+**Current version: 1.9.0** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
 
 A sidebar panel for **OpenCode Desktop** that lets you browse, compare and pick the AI models **you can actually use** — the ones in your own OpenCode connected catalog — enriched with public pricing, context window, capabilities and benchmark data.
 
 ![Models panel in English](docs/screenshots/en-list.png)
 
-![Version](https://img.shields.io/badge/version-1.8.2-8a5cf6)
+![Version](https://img.shields.io/badge/version-1.9.0-8a5cf6)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
-![Tests](https://img.shields.io/badge/tests-89%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-109%20passing-brightgreen)
 ![Contract](https://img.shields.io/badge/GUI%20contract-1.22%2B-8a5cf6)
 
 ## Why
@@ -30,7 +30,9 @@ And it answers those questions **only for models you can actually use**: the pan
 
 - **Sidebar entry + panel** — click **Models** in the sidebar (also in the `+` menu and the command palette). No commands required. On the new-conversation screen (no session routed yet, where panels cannot open) the same content opens in a modal dialog instead.
 - **Your catalog only** — the list comes from your OpenCode server (`/api/model`), exactly like the app's own model picker. Artificial Analysis, LMArena, OpenRouter and models.dev never add models, they only enrich the ones you have.
-- **Clear categories** — tabs for **New / All / Free / Pay per use / Subscription-plan / Connected / Favorites** (tabs that run out of models disappear from the bar), with badges for `NEW` (releases from the last 15 days), `FREE`, `PAY PER USE`, `SUBSCRIPTION/PLAN` and `ROUTER · VARIABLE PRICE`.
+- **Clear categories** — tabs for **New / All / Free / Pay per use / Subscription-plan / Connected / Favorites / Local** (tabs that run out of models disappear from the bar), with badges for `NEW` (releases from the last 15 days), `FREE`, `PAY PER USE`, `SUBSCRIPTION/PLAN`, `ROUTER · VARIABLE PRICE`, `LOCAL` and `EMBEDDING`.
+- **Three-state provider filter** — each click on a provider cycles **only it → all except it → neutral**. The exclusion cuts the current list combined with search, minimum context, tools and vision; with an exclusion active, the selector reads "**All except X**" with an orange ✕ and the menu row gets an "excluded" badge — you cannot forget who is out. Like the other filters, the state persists across sessions.
+- **Local Ollama models** — on panel open and on **Update data**, the plugin queries your local Ollama (`http://localhost:11434`, via `/api/tags` and `/api/show`). Installed models appear in the **Local** tab — kept apart from the main list, which stays catalog-only — with a `LOCAL` badge, **US$ 0** cost and a privacy note (they run on your machine; nothing leaves the computer), plus the real context and tool support straight from Ollama. Variants of the same model with different context windows (e.g. `bonsai-2.5:27b` and `:27b-32k`) are **one item** with the variants listed; embedding models (e.g. `qwen3-embedding`) come in with an `EMBEDDING` badge, never as chat. Rankings are enriched by matching the base name against the same benchmark sources (exact keys, like the rest of the panel); without a match the card says "**no ranking data**" — no score is ever invented. With no Ollama running, nothing changes and no error appears.
 - **One card per model family** — the same model offered free and paid, or across several providers (OpenRouter, OpenCode, NVIDIA…), becomes a single card with an **Offers** selector: price, limits, id and score always follow the chosen offer. A free model shows its limits in the side box and the zero price quietly in the card's footer.
 - **Genuinely free (free tier)** — besides the catalog's zero price, a reviewed manual rule (`plugin/manual/freeConfig.js`) marks as `FREE` the models that are free on the provider's free tier: **all NVIDIA NIM models** (trial by rate limit) and the explicit **Google AI Studio** list (Flash, Flash-Lite, Helium, Hydrogen, Gemma…), each with a note about its limits. The listed price stays visible as the paid API reference. **Automatic verification**: once a day (and on **Update data**) the rules are cross-checked against two public lists ([Free-LLM](https://github.com/nejib1/Free-LLM) and [awesome-free-ai-coding](https://github.com/mvalentsev/awesome-free-ai-coding), both MIT); only what changed is confirmed using your keys (`GOOGLE_AI_STUDIO_API_KEY` / `NVIDIA_API_KEY` — a real 1-token call per candidate proves the free tier; on NVIDIA the `/v1/models` list only discards models already gone from the API; a non-chat candidate is proven via an embeddings call or, without proof, assumed free — a labeled assumption that never becomes an adjustment), and a confirmed change is saved as a local adjustment in the cache — `freeConfig.js` is never rewritten. A model only counts as "left" if the source listed it on the previous check (the lists are curated), and anything already confirmed once is never probed again while nothing changed. Without a key or on an inconclusive answer the current rule is kept and the **Update data** button gets a blinking warning dot — which disappears as soon as the confirmation completes.
 - **Cost in real scenarios** — four presets (short chat, article or report, long document, long coding session) with **adjustable input/output tokens**, multi-tier pricing applied automatically, USD **and** an approximate BRL value with a manual exchange rate.
@@ -80,9 +82,10 @@ The full, honest formula — including every weight, the fit rules, the evidence
 | [LMArena leaderboard](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) (via the public Hugging Face datasets server) | Human preference (Elo) for general / creative writing / coding / webdev, agent score, documents | No (a Hugging Face token is optional) |
 | [OpenRouter public API](https://openrouter.ai/models) | Public prices (input/output/cache + `min_prompt_tokens` tiers), announced context, tool/vision support, `~latest` aliases — a complementary price when the catalog has none (same id only) and a divergence check | No (optional key raises rate limits) |
 | [models.dev](https://models.dev) | Third source of price/context/capabilities for the same catalog IDs — used only when the catalog and OpenRouter have no reliable information | No |
+| **Local Ollama** (`http://localhost:11434`, `/api/tags` + `/api/show`) | Models installed on your machine (**Local** tab): real context, capabilities (e.g. tool support), parameters, quantization, on-disk size and dates — cost US$ 0 | No (local; optional — without Ollama, nothing changes) |
 | [Free-LLM](https://github.com/nejib1/Free-LLM) (`data/providers.json`, MIT) + [awesome-free-ai-coding](https://github.com/mvalentsev/awesome-free-ai-coding) (`registry.yaml`, MIT) | Lists of free models on Google AI Studio and NVIDIA NIM, used to detect changes in the free tier rules | No (confirming *changes* uses the Google/NVIDIA keys below) |
 
-- **Caching**: everything is cached locally in the plugin's own data folder. Each source refreshes **at most once a day** on open; **Update data** forces it. A built-in LMArena snapshot (2026-12-24) is used as a fallback until the first successful collection. The free tier check follows the same 24 h deadline, downloads both lists in parallel and probes only the models that changed (limited concurrency, short timeouts, no repeated attempts).
+- **Caching**: everything is cached locally in the plugin's own data folder. Each source refreshes **at most once a day** on open; **Update data** forces it. A built-in LMArena snapshot (2026-12-24) is used as a fallback until the first successful collection. The free tier check follows the same 24 h deadline, downloads both lists in parallel and probes only the models that changed (limited concurrency, short timeouts, no repeated attempts). The local Ollama uses a short window: it is re-checked on panel open (at most once every 15 min) and always on **Update data**; with no response, the Local tab simply does not exist.
 - **Failures never destroy good data**: if a source fails, the previous cache is kept, and the status chips / Help screen say exactly what failed and why.
 - **Nothing is guessed**: price precedence, unknown context/output limits and benchmark evidence confidence are declared rules (see [`docs/formula.md`](docs/formula.md)); when a source does not publish something, the panel says *not informed* instead of filling the gap.
 - **Attribution**: benchmark intelligence and speed data by [Artificial Analysis](https://artificialanalysis.ai); human-preference data from the [LMArena](https://lmarena.ai) leaderboard dataset. Prices from OpenRouter/`models.dev` may change without notice.
@@ -137,7 +140,7 @@ Turn the plugin off in **Settings › Plugins**, or remove the entry from the `p
 ## Development
 
 ```bash
-node tests/run-tests.js   # 89 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, automatic free tier verification, UI render, i18n defaults)
+node tests/run-tests.js   # 109 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, automatic free tier verification, three-state provider filter, local Ollama models, UI render, i18n defaults)
 node tests/smoke.js       # full review over your real local cache: all profiles × sorts × scenarios
 ```
 
@@ -146,7 +149,7 @@ plugin/
   plugin.toml     manifest (id "modelos", contract 1.22, capabilities: network + secrets)
   init.js         panel/slot/command registration, cache, secrets, actions
   ui.js           screens: list, details, compare, help (bilingual)
-  core/           util, format, i18n (PT/EN), normalize, classify, pricing, rank, aa, lmarena, sources, catalog
+  core/           util, format, i18n (PT/EN), normalize, classify, pricing, rank, aa, lmarena, ollama, sources, catalog
   manual/         curated tables: name aliases, plan providers, built-in LMArena snapshot
   secrets/        local API keys (git-ignored) + example template
 docs/             formula.md, fontes.md, screenshots/

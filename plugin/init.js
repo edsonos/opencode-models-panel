@@ -9,6 +9,7 @@ const ui = require("@opencode/ui");
 const panelView = require("./ui.js");
 const { buildViewModel } = require("./core/catalog.js");
 const { needsAutoUpdate, runRefresh, trimCatalogModel, SECRET_NAMES } = require("./core/sources.js");
+const { ollamaStale, OLLAMA_RECHECK_MS } = require("./core/ollama.js");
 const freeverify = require("./core/freeverify.js");
 const { SCENARIOS } = require("./core/pricing.js");
 const { PROFILES } = require("./core/rank.js");
@@ -48,7 +49,7 @@ const DEFAULT_PREFS = {
   filters: { provider: "all", minContext: 0, tools: false, vision: false },
 };
 
-const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos"];
+const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos", "locais"];
 const SORT_IDS = ["recomendado", "desempenho", "custo-beneficio", "custo", "recente", "contexto", "velocidade"];
 
 function clampNum(value, min, max, fallback) {
@@ -72,8 +73,9 @@ function normalizePrefs(raw) {
   if (!TAB_IDS.includes(p.tab)) p.tab = "todos";
   if (!SORT_IDS.includes(p.sort)) p.sort = "recomendado";
   if (!["auto", "pt", "en"].includes(p.lang)) p.lang = "auto";
-  // Provedor: aceita qualquer id não-vazio vindo do catálogo (google, nvidia, groq…);
-  // "all" é o seletor de "todos". O filtro é normalizado para minúsculas.
+  // Provedor tri-estado: aceita qualquer id não-vazio vindo do catálogo (google,
+  // nvidia, groq…) e o prefixo "!" de EXCLUSÃO ("!nvidia" = todos menos NVIDIA).
+  // "all" é o neutro. O filtro é normalizado para minúsculas.
   const prov = typeof p.filters.provider === "string" ? p.filters.provider.trim().toLowerCase() : "";
   p.filters.provider = prov || "all";
   p.filters.minContext = Math.max(0, Number(p.filters.minContext) || 0);
@@ -196,6 +198,9 @@ module.exports = plugin.defineWindow((ctx) => {
   let cache = null;
   let viewData = buildViewModel({ cache: {}, manual: manual, now: Date.now() });
   let updating = null;
+  // Última tentativa (bem-sucedida ou não) de reconferir o Ollama na abertura:
+  // no máximo uma por janela, independentemente do estado do cache.
+  let lastOllamaPoll = 0;
 
   function rebuild() {
     viewData = buildViewModel({ cache: cache || {}, manual: manual, now: Date.now(), strings: strings });
@@ -510,6 +515,25 @@ module.exports = plugin.defineWindow((ctx) => {
     },
     retry: () => {
       runUpdate({ force: false, auto: false });
+    },
+    // "Ao abrir o painel": reconferir o Ollama local quando a última consulta passou
+    // da janela de 15 min. Silencioso e pontual (só a fonte "ollama"), para não
+    // mexer nas outras fontes nem piscar toasts. Guardas: já atualizando = sai;
+    // e um relógio próprio garante UMA tentativa por janela mesmo se a atualização
+    // falhar antes de gravar o meta (não pode virar loop de re-render).
+    pollOllama: () => {
+      if (state.refreshing || updating) return;
+      const t = Date.now();
+      if (t - lastOllamaPoll < OLLAMA_RECHECK_MS) return;
+      let stale = true;
+      try {
+        stale = ollamaStale(cache && cache.meta ? cache.meta.ollama : null, t);
+      } catch (e) {
+        stale = true;
+      }
+      if (!stale) return;
+      lastOllamaPoll = t;
+      runUpdate({ force: false, auto: true, silent: true, only: ["ollama"] });
     },
     rebuild: () => changed.Fire(),
     setLang: (lang) => {
@@ -829,7 +853,7 @@ module.exports = plugin.defineWindow((ctx) => {
     } else if (isLive() && cache && cache.catalog && cache.catalog.source !== "server") {
       // Há cache, mas o catálogo veio de reserva (captura embutida) ou da lista simples:
       // com o servidor vivo, busca o catálogo real do OpenCode agora.
-      runUpdate({ force: false, auto: false, only: ["catalog"], forceCatalog: true, silent: true });
+      runUpdate({ force: false, auto: false, only: ["catalog", "ollama"], forceCatalog: true, silent: true });
     }
   });
 
@@ -838,7 +862,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (Server && Server.Connected && typeof Server.Connected.Connect === "function") {
       Server.Connected.Connect(() => {
         if (isLive() && (!cache || !cache.catalog || cache.catalog.source !== "server")) {
-          runUpdate({ force: false, auto: false, only: ["catalog"], forceCatalog: true, silent: true });
+          runUpdate({ force: false, auto: false, only: ["catalog", "ollama"], forceCatalog: true, silent: true });
         }
       });
     }

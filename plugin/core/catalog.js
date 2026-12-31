@@ -13,6 +13,7 @@ const { buildPlanMatcher, buildFreeMatcher, buildUnavailableSet, classifyModel }
 const freeverify = require("./freeverify.js");
 const { computeDims } = require("./rank.js");
 const evidence = require("./evidence.js");
+const { groupLocalModels } = require("./ollama.js");
 const { PT, fill } = require("./i18n.js");
 
 // Roteadores conhecidos do OpenRouter (preço definido pelo modelo escolhido em tempo real).
@@ -23,6 +24,7 @@ const PROVIDER_LABELS = {
   opencode: "OpenCode",
   google: "Google AI Studio",
   nvidia: "NVIDIA NIM",
+  ollama: "Ollama (local)",
 };
 
 function providerLabel(providerId) {
@@ -77,6 +79,145 @@ function familyKeyOf(name) {
   // Variantes gratuitas também vêm como sufixo " Free" já normalizado.
   const free = stripFreeSuffix(base).base;
   return free || base || normText(name);
+}
+
+// ---------------------------------------------------------------------------
+// Modelos locais do Ollama (aba "Locais"): NÃO entram na lista principal — a
+// lista continua sendo só o catálogo conectado do OpenCode.
+// ---------------------------------------------------------------------------
+
+/** Token de tamanho no fim do nome normalizado: "27b", "a22b", "0.6b". */
+const SIZE_TOKEN_RE = /^[a-z]?\d+(\.\d+)?b$/;
+
+/** Remove até 2 tokens de tamanho do fim do nome ("qwen3 235b a22b" -> "qwen3"). */
+function stripSizeTokens(norm) {
+  const tokens = String(norm || "").split(" ").filter(Boolean);
+  let end = tokens.length;
+  let stripped = 0;
+  while (end > 0 && stripped < 2 && SIZE_TOKEN_RE.test(tokens[end - 1])) {
+    end--;
+    stripped++;
+  }
+  return tokens.slice(0, end).join(" ");
+}
+
+/**
+ * Candidatos (chaves EXATAS, em ordem de prioridade) para casar os benchmarks de
+ * um modelo local pelo nome-base: 1) o nome-base normalizado; 2) alias manual
+ * revisado; 3) o nome-base sem o sufixo de tamanho ("bonsai 2 5 27b" -> "bonsai 2 5").
+ * Como no resto do painel, nunca há casamento por semelhança: ou a chave existe
+ * na base, ou não casa (e o modelo fica "sem dados de ranking").
+ */
+function localCandidates(base, aliasEntries) {
+  const out = buildCandidates({ name: base, id: base }, null, aliasEntries);
+  const norm = normText(base);
+  const stripped = stripSizeTokens(norm);
+  if (stripped && stripped !== norm && !out.some((c) => c.key === stripped)) {
+    out.push({ key: stripped, via: "nome sem o tamanho" });
+  }
+  return out;
+}
+
+/** Bench vazio para famílias de embedding (não são modelo de conversa). */
+function emptyLocalBench() {
+  return {
+    lm: null,
+    aa: null,
+    speed: null,
+    ttft: null,
+    dims: { general: null, writing: null, coding: null, agentic: null, documents: null },
+    hasQuality: false,
+    percentiles: {},
+    evidence: { lm: null, aa: null, overall: null, heuristic: true },
+  };
+}
+
+/**
+ * Monta a visão dos modelos locais: famílias de conversa separadas das de
+ * embedding. `present` = havia dados de Ollama no cache (mesmo com zero modelos);
+ * os modelos NÃO entram em `view.models` — a lista principal segue só catálogo.
+ */
+function buildLocalView(cache, opts) {
+  const raw = cache && cache.ollama;
+  const out = { present: false, fetchedAt: null, count: 0, chat: [], embeddings: [] };
+  if (!raw) return out;
+  out.present = true;
+  out.fetchedAt = raw.fetchedAt || null;
+  if (!Array.isArray(raw.models)) return out;
+  out.count = raw.models.length;
+  for (const fam of groupLocalModels(raw.models)) {
+    const m = localFamilyModel(fam, opts.benchFor, opts.S, opts.aliasEntries);
+    if (fam.embedding) out.embeddings.push(m);
+    else out.chat.push(m);
+  }
+  return out;
+}
+
+/** Família local -> modelo "comum" da visão (mesmo formato dos do catálogo, para
+ *  reaproveitar avaliação, selos e encaixe de cenário). `benchFor` casa os
+ *  benchmarks; velocidade/TTFT ficam de FORA de propósito: a AA mede no hardware
+ *  dos provedores, não na máquina do usuário. */
+function localFamilyModel(fam, benchFor, S, aliasEntries) {
+  const base = String(fam.base || "");
+  const key = "ollama/" + normText(base);
+  const variants = fam.variants.map((v) => ({
+    id: v.name,
+    tag: v.ctxTag || "",
+    ctx: v.ctx != null ? v.ctx : null,
+    tools: !!v.tools,
+    sizeBytes: v.sizeBytes != null ? v.sizeBytes : null,
+    modifiedAt: v.modifiedAt || null,
+    params: v.params || null,
+    quant: v.quant || null,
+  }));
+  const primary = variants[0];
+  const withCtx = variants.find((v) => v.ctx != null);
+  const bench = fam.embedding ? emptyLocalBench() : benchFor(localCandidates(base, aliasEntries));
+  const badges = [{ text: S.card.localBadge, variant: "accent" }];
+  badges.push(fam.embedding ? { text: S.card.embeddingBadge, variant: "warning" } : { text: S.classify.free, variant: "success" });
+  return {
+    key: key,
+    familyKey: key,
+    local: true,
+    embedding: !!fam.embedding,
+    providerId: "ollama",
+    providerLabel: providerLabel("ollama"),
+    id: primary.id,
+    fullId: "ollama/" + primary.id,
+    name: base,
+    className: "free",
+    tab: "locais",
+    router: false,
+    freeByRule: false,
+    badgeText: fam.embedding ? S.card.embeddingBadge : S.classify.free,
+    badges: badges,
+    connected: true,
+    capabilities: {
+      tools: variants.some((v) => v.tools),
+      vision: false,
+      reasoning: false,
+      structured: false,
+      input: fam.embedding ? [] : ["text"],
+      output: fam.embedding ? [] : ["text"],
+    },
+    localVariants: variants,
+    variants: [],
+    released: null,
+    tiers: [{ from: 0, input: 0, output: 0 }],
+    priceSource: "Ollama local",
+    priceFallback: false,
+    basePrice: { input: 0, output: 0, multiTier: false },
+    limit: {
+      context: withCtx ? withCtx.ctx : null,
+      output: null,
+      contextSource: "Ollama (/api/show)",
+      outputSource: null,
+      orContext: null,
+    },
+    dims: bench.dims,
+    bench: bench,
+    warnings: fam.embedding ? [S.local.privacy, S.local.embeddingNote] : [S.local.privacy],
+  };
 }
 
 /** Constrói a visão completa. `manual` = { aliases, planConfig, freeConfig, lmSnapshot }. */
@@ -331,6 +472,79 @@ function buildViewModel(opts) {
     });
   }
 
+  // ---- benchmarks de modelos LOCAIS: mesmo casamento do catálogo (chaves exatas),
+  // ---- sem velocidade/TTFT (a AA mede no hardware dos provedores, não na sua GPU).
+  const benchFor = (candidates) => {
+    const p = {};
+    let lm = null;
+    let aa = null;
+    const lmHit = matchLm(lmStore, candidates);
+    if (lmHit) {
+      const hits = {};
+      for (const spec of LM_CATEGORIES) {
+        const h = lmHit.hits[spec.id];
+        if (!h) continue;
+        const catStore = lmStore.categories[spec.id];
+        const pct = h.row.rank != null ? percentileFromRank(h.row.rank, catStore.count) : percentileOf(h.row.value, catStore.values);
+        hits[spec.id] = {
+          value: h.row.value,
+          rank: h.row.rank,
+          n: h.row.n,
+          percentile: pct,
+          name: h.row.name,
+          via: h.via,
+          date: catStore.date,
+          metric: catStore.metric,
+          label: spec.label,
+          evidence: Object.assign(evidence.fromSample(h.row.n, catStore.date, now), { metric: catStore.metric }),
+        };
+      }
+      lm = { hits: hits, via: lmHit.via };
+      if (hits.overall) p.lmOverall = hits.overall.percentile;
+      if (hits.writing) p.lmWriting = hits.writing.percentile;
+      if (hits.coding) p.lmCoding = hits.coding.percentile;
+      if (hits.webdev) p.lmWebdev = hits.webdev.percentile;
+      if (hits.agent) p.lmAgent = hits.agent.percentile;
+      if (hits.document) p.lmDocument = hits.document.percentile;
+    }
+    const aaHit = matchAa(aaIndex, candidates);
+    if (aaHit) {
+      const r = aaHit.row;
+      aa = {
+        name: r.name,
+        creator: r.creator,
+        intelligence: r.intelligence,
+        coding: r.coding,
+        agentic: r.agentic,
+        via: aaHit.via,
+        matchedKey: aaHit.matchedKey,
+        variantCount: aaHit.variantCount,
+        releaseDate: r.releaseDate,
+      };
+      if (r.intelligence != null) p.aaIntelligence = percentileOf(r.intelligence, aaDist.intelligence);
+      if (r.coding != null) p.aaCoding = percentileOf(r.coding, aaDist.coding);
+      if (r.agentic != null) p.aaAgentic = percentileOf(r.agentic, aaDist.agentic);
+    }
+    const dims = computeDims(p);
+    const lmEvidence = pickLmEvidence(lm);
+    const aaEvidence = aa ? evidence.withoutSample(now) : null;
+    return {
+      lm: lm,
+      aa: aa,
+      speed: null,
+      ttft: null,
+      dims: dims,
+      hasQuality: anyQuality(dims),
+      percentiles: p,
+      evidence: {
+        lm: lmEvidence,
+        aa: aaEvidence,
+        overall: evidence.best([lmEvidence && lmEvidence.level, aaEvidence && aaEvidence.level]),
+        heuristic: true,
+      },
+    };
+  };
+
   const lmDate = lmLatestDate(lmData);
   const aaFetchedAt = cache.aa && cache.aa.fetchedAt ? cache.aa.fetchedAt : null;
   const view = {
@@ -363,6 +577,7 @@ function buildViewModel(opts) {
     meta: cache.meta || {},
     savedAt: cache.savedAt || null,
     freeVerify: freeverify.viewState(cache.freeVerify, now),
+    local: buildLocalView(cache, { benchFor: benchFor, S: S, aliasEntries: aliasEntries }),
   };
   return view;
 }
@@ -433,6 +648,8 @@ module.exports = {
   providerLabel,
   freeTierNote,
   familyKeyOf,
+  localCandidates,
+  buildLocalView,
   buildViewModel,
   priceDivergenceWarnings,
   pickLmEvidence,

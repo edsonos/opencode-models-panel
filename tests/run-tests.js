@@ -16,6 +16,7 @@ const aa = require(path.join(root, "core", "aa.js"));
 const lm = require(path.join(root, "core", "lmarena.js"));
 const sources = require(path.join(root, "core", "sources.js"));
 const catalog = require(path.join(root, "core", "catalog.js"));
+const ollamaMod = require(path.join(root, "core", "ollama.js"));
 const freeverify = require(path.join(root, "core", "freeverify.js"));
 const fv = freeverify;
 const limits = require(path.join(root, "core", "limits.js"));
@@ -1606,6 +1607,7 @@ test("interface: aplicar filtro recria a lista (rolagem volta ao topo) e interag
   assert(listKey({ prefs: { scenario: "conversa" } }) !== base, "mudar o cenário deveria mudar a chave");
   assert(listKey({ prefs: { tokensIn: 2000 } }) !== base, "mudar os tokens do cenário deveria mudar a chave");
   assert(listKey({ prefs: { filters: { provider: "openrouter", minContext: 0, tools: false, vision: false } } }) !== base, "mudar o provedor deveria mudar a chave");
+  assert(listKey({ prefs: { filters: { provider: "!google", minContext: 0, tools: false, vision: false } } }) !== base, "excluir provedor também recria a lista (chave nova)");
   assert(listKey({ prefs: { filters: { provider: "all", minContext: 400000, tools: false, vision: false } } }) !== base, "mudar o contexto mínimo deveria mudar a chave");
   assert(listKey({ prefs: { filters: { provider: "all", minContext: 0, tools: true, vision: false } } }) !== base, "ligar o filtro de ferramentas deveria mudar a chave");
   assert(listKey({ search: "alpha" }) !== base, "digitar na busca deveria mudar a chave");
@@ -1693,6 +1695,409 @@ test("interface: o menu do seletor cresce com o conteúdo, marca o valor e aplic
   // O título do popover vem do i18n, sem os dois-pontos do rótulo do campo.
   eq(uiMod.pickerTitle(i18n.PT, "sort"), i18n.PT.list.sortLabel.replace(/:$/, ""), "o título PT deveria vir do i18n");
   eq(uiMod.pickerTitle(i18n.EN, "provider"), i18n.EN.filters.provider.replace(/:$/, ""), "o título EN deveria vir do i18n");
+});
+
+// ---------------------------------------------------------------------------
+// 6f. Filtro de provedor tri-estado: neutro → incluir (só ele) → excluir (todos menos ele)
+// ---------------------------------------------------------------------------
+
+test("filtro provedor: ciclo neutro → incluir → excluir → neutro", () => {
+  eq(uiMod.cycleProviderFilter("all", "nvidia"), "nvidia", "1º clique: só ele");
+  eq(uiMod.cycleProviderFilter("nvidia", "nvidia"), "!nvidia", "2º clique no mesmo: todos menos ele");
+  eq(uiMod.cycleProviderFilter("!nvidia", "nvidia"), "all", "3º clique: volta ao neutro");
+  eq(uiMod.cycleProviderFilter("all", "all"), "all", "'Todos os provedores' sempre limpa");
+  eq(uiMod.cycleProviderFilter("!nvidia", "all"), "all", "limpar também desfaz a exclusão");
+  eq(uiMod.cycleProviderFilter("google", "nvidia"), "nvidia", "provedor diferente entra por 'incluir' (o anterior cai sozinho)");
+  eq(uiMod.cycleProviderFilter("!google", "nvidia"), "nvidia", "mesmo com outro excluído antes");
+  eq(uiMod.cycleProviderFilter(" NVIDIA ", "Nvidia"), "!nvidia", "caixa e espaços não mudam o resultado");
+  eq(uiMod.cycleProviderFilter("all", ""), "all", "valor vazio não quebra");
+});
+
+test("filtro provedor: estado decodificado para exibição", () => {
+  eq(uiMod.providerFilterState("all"), { mode: "all", id: "all" });
+  eq(uiMod.providerFilterState(undefined), { mode: "all", id: "all" });
+  eq(uiMod.providerFilterState("google"), { mode: "include", id: "google" });
+  eq(uiMod.providerFilterState("!google"), { mode: "exclude", id: "google" });
+  const S = i18n.PT;
+  const opts = [{ value: "all", label: S.filters.providerAll }, { value: "google", label: "Google AI Studio" }];
+  eq(uiMod.providerTriggerText(S, opts, uiMod.providerFilterState("all")), S.filters.providerAll);
+  eq(uiMod.providerTriggerText(S, opts, uiMod.providerFilterState("google")), "Google AI Studio");
+  eq(uiMod.providerTriggerText(S, opts, uiMod.providerFilterState("!google")), fill(S.filters.providerExcept, { name: "Google AI Studio" }));
+});
+
+test("filtro provedor: os três estados cortam a lista e combinam com os outros filtros", () => {
+  const now = Date.now();
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: now,
+      source: "server",
+      directory: null,
+      models: [
+        rawModel("openrouter", "acme/alpha-um", "Alpha Um", TIERS_GPT, { context: 400000, output: 128000 }),
+        rawModel("google", "gemini-3.8-flash", "Gemini 3.8 Flash", [{ input: 1.5, output: 7.5 }], { context: 1048576, output: 65536 }),
+        rawModel("nvidia", "z-ai/glm-5.3-flash", "GLM 5.3 Flash", [{ input: 0, output: 0 }], { context: 200000, output: 32000 }),
+      ],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  const F = (filters, search) =>
+    uiMod.filterBase(view.models, { filters: Object.assign({ provider: "all", minContext: 0, tools: false, vision: false }, filters || {}) }, search || "");
+  eq(F({}).length, 3, "neutro: todos os provedores");
+  eq(F({ provider: "google" }).length, 1, "incluir: só o Google");
+  eq(F({ provider: "google" })[0].providerId, "google");
+  eq(F({ provider: "!google" }).length, 2, "excluir: todos MENOS o Google");
+  assert(!F({ provider: "!google" }).some((m) => m.providerId === "google"), "o excluído não pode aparecer");
+  // exclusão + contexto mínimo: sobra só o Alpha Um (400 mil)
+  const comb = F({ provider: "!google", minContext: 300000 });
+  eq(comb.length, 1);
+  eq(comb[0].key, "openrouter/acme/alpha-um");
+  // exclusão + busca: "flash" continua valendo para quem ficou
+  const s = F({ provider: "!openrouter" }, "flash");
+  eq(s.length, 2, "google e nvidia têm 'flash'; o openrouter foi excluído");
+  assert(!s.some((m) => m.providerId === "openrouter"), "a exclusão vale junto com a busca");
+});
+
+test("filtro provedor: menu marca incluído (✓) e excluído (✕ + selo), e o clique alterna", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  const S = i18n.PT;
+  const picked = [];
+  const popped = { IsOpen: () => false, Toggle: () => {}, Close: () => {} };
+  const env = renderEnv(view, "lista", { popover: popped, actions: { setFilter: (patch) => picked.push(patch) } });
+  const opts = [
+    { value: "all", label: S.filters.providerAll },
+    { value: "openrouter", label: "OpenRouter" },
+  ];
+  const isExcluded = (row) => (row.children || []).some((c) => c.type === "badge" && c.props && c.props.text === S.filters.providerExcluded);
+  const hasCheck = (row) => (row.children || []).some((c) => c.type === "icon" && c.props === "check");
+  const hasCross = (row) => (row.children || []).some((c) => c.type === "icon" && c.props === "close");
+
+  // neutro: dica no topo, "Todos" com visto, ninguém excluído
+  const menu0 = uiMod.renderPicker(fakeUi(), { kind: "provider", value: "all", options: opts }, env);
+  eq(menu0.children[0].props.key, "hint", "a dica do tri-estado deve abrir o menu");
+  eq(menu0.children[1].props.selected, true, "'Todos os provedores' marcado no neutro");
+  assert(!menu0.children.some(isExcluded), "nenhuma linha excluída no neutro");
+
+  // 1º clique em "openrouter": incluir
+  menu0.children[2].props.onPress();
+  eq(picked[picked.length - 1], { provider: "openrouter" }, "1º clique = só ele");
+  const menu1 = uiMod.renderPicker(fakeUi(), { kind: "provider", value: "openrouter", options: opts }, env);
+  assert(hasCheck(menu1.children[2]), "o incluído ganha o visto");
+  assert(!isExcluded(menu1.children[2]), "o incluído não é excluído");
+
+  // 2º clique (estado agora "openrouter"): excluir
+  env.prefs.filters.provider = "openrouter";
+  const menu1b = uiMod.renderPicker(fakeUi(), { kind: "provider", value: "openrouter", options: opts }, env);
+  menu1b.children[2].props.onPress();
+  eq(picked[picked.length - 1], { provider: "!openrouter" }, "2º clique = todos menos ele");
+  const menu2 = uiMod.renderPicker(fakeUi(), { kind: "provider", value: "!openrouter", options: opts }, env);
+  assert(isExcluded(menu2.children[2]) && hasCross(menu2.children[2]), "o excluído ganha selo + ✕ laranja");
+  assert(!menu2.children[1].props.selected, "no estado de exclusão 'Todos' não fica marcado");
+
+  // 3º clique (estado "!openrouter"): neutro
+  env.prefs.filters.provider = "!openrouter";
+  const menu2b = uiMod.renderPicker(fakeUi(), { kind: "provider", value: "!openrouter", options: opts }, env);
+  menu2b.children[2].props.onPress();
+  eq(picked[picked.length - 1], { provider: "all" }, "3º clique = neutro de novo");
+});
+
+test("filtro provedor: gatilho excluído é óbvio (✕ + 'Todos menos X') e conta como filtro ativo", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const tree = uiMod.renderPanel(
+      { Memo: (id, ver, fn) => fn() },
+      renderEnv(view, "lista", { strings: S, prefs: { filters: { provider: "!openrouter", minContext: 0, tools: false, vision: false } } })
+    );
+    const texts = collectTexts(tree);
+    assert(texts.some((t) => t === fill(S.filters.providerExcept, { name: "OpenRouter" })), "o gatilho deveria dizer 'Todos menos OpenRouter'");
+    assert(texts.some((t) => t === fill(S.list.filtersCount, { n: 1 })), "a exclusão conta como filtro ativo no botão Filtros");
+    let trigger = null;
+    (function walk(n) {
+      if (trigger || n == null || typeof n !== "object") return;
+      if (Array.isArray(n)) return n.forEach(walk);
+      if (n.type === "row" && n.props && n.props.key === "sel-provider") {
+        trigger = n;
+        return;
+      }
+      walk(n.children);
+    })(tree);
+    assert(trigger, "o gatilho do provedor deveria existir");
+    assert((trigger.children || []).some((c) => c.type === "icon" && c.props === "close"), "o gatilho excluído deveria carregar o ✕ laranja");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 6g. Modelos locais do Ollama (aba "Locais")
+// ---------------------------------------------------------------------------
+
+/** Fixture com a máquina de referência: bonsai-2.5:27b (+ variante -32k),
+ *  qwen-heretic:27b, glimmer-unbound:30b e qwen3-embedding:0.6b. */
+function ollamaCache(now) {
+  return {
+    fetchedAt: now,
+    models: [
+      ollamaMod.trimOllamaModel({ name: "bonsai-2.5:27b", size: 17000000000, modified_at: "2026-12-28T10:00:00Z", details: { family: "bonsai", parameter_size: "27B", quantization_level: "Q4_K_M" } }, { parameters: { num_ctx: 65536 }, capabilities: ["completion", "tools"] }),
+      ollamaMod.trimOllamaModel({ name: "bonsai-2.5:27b-32k", size: 17000000000, modified_at: "2026-12-28T10:00:00Z", details: { family: "bonsai", parameter_size: "27B", quantization_level: "Q4_K_M" } }, { parameters: { num_ctx: 32768 }, capabilities: ["completion", "tools"] }),
+      ollamaMod.trimOllamaModel({ name: "qwen-heretic:27b", size: 15000000000, details: { parameter_size: "27B" } }, { parameters: { num_ctx: 16384 }, capabilities: ["completion"] }),
+      ollamaMod.trimOllamaModel({ name: "glimmer-unbound:30b", size: 18000000000, details: { parameter_size: "30B" } }, { parameters: { num_ctx: 8192 }, capabilities: ["completion"] }),
+      ollamaMod.trimOllamaModel({ name: "qwen3-embedding:0.6b", size: 600000000, details: { family: "qwen3-em" } }, { capabilities: ["embedding"], parameters: { num_ctx: 8192 } }),
+    ],
+  };
+}
+
+test("ollama: localBaseName separa o sufixo de contexto e ignora ':latest'", () => {
+  eq(ollamaMod.localBaseName("bonsai-2.5:27b"), { base: "bonsai-2.5:27b", tag: "" });
+  eq(ollamaMod.localBaseName("bonsai-2.5:27b-32k"), { base: "bonsai-2.5:27b", tag: "32k" }, "só o sufixo de contexto une variantes");
+  eq(ollamaMod.localBaseName("qwen3:latest"), { base: "qwen3", tag: "" }, "':latest' é o apelido implícito do Ollama");
+  eq(ollamaMod.localBaseName("glimmer-unbound:30b"), { base: "glimmer-unbound:30b", tag: "" }, "tamanho fica na base (não é sufixo de contexto)");
+});
+
+test("ollama: parseShow aceita num_ctx em objeto, em array e model_info como plano B", () => {
+  eq(ollamaMod.parseShow({ parameters: { num_ctx: 32768 }, capabilities: ["completion", "tools"] }), { ctx: 32768, caps: ["completion", "tools"], tools: true, embedding: false });
+  eq(ollamaMod.parseShow({ parameters: ["stop <|x|>", "num_ctx 65536"] }).ctx, 65536, "formato antigo: array de strings");
+  eq(ollamaMod.parseShow({ model_info: { "general.context_length": 262144 } }).ctx, 262144, "contexto de fábrica quando não há num_ctx");
+  eq(ollamaMod.parseShow({ parameters: { num_ctx: 4096 }, model_info: { "general.context_length": 262144 } }).ctx, 4096, "num_ctx de execução vence o de fábrica");
+  eq(ollamaMod.parseShow({ capabilities: ["embedding"] }).embedding, true);
+  eq(ollamaMod.parseShow(null), { ctx: null, caps: [], tools: false, embedding: false }, "sem /api/show não inventa nada");
+});
+
+test("ollama: embedding é detectado por capabilities e, sem elas, por nome/família", () => {
+  assert(ollamaMod.isEmbeddingModel({ name: "qwen3-embedding:0.6b", caps: ["embedding"] }), "capabilities manda");
+  assert(ollamaMod.isEmbeddingModel({ name: "qwen3-embedding:0.6b", caps: [] }), "sem capabilities, o nome decide");
+  assert(!ollamaMod.isEmbeddingModel({ name: "bonsai-2.5:27b", caps: ["completion", "tools"] }), "modelo de conversa");
+  assert(!ollamaMod.isEmbeddingModel({ name: "qwen3-embedding:chat", caps: ["completion"] }), "com completion é conversa");
+  assert(ollamaMod.isEmbeddingModel({ name: "nomic-embed-text", caps: [], family: "nomic-bert" }), "família 'bert' é embedding");
+});
+
+test("ollama: fetchOllama devolve null quando não há Ollama (nunca é erro)", async () => {
+  eq(await ollamaMod.fetchOllama({ FetchAsync: async () => ({ ok: false, status: 0, json: null }) }, 123), null, "conexão recusada");
+  eq(await ollamaMod.fetchOllama({ FetchAsync: async () => ({ ok: false, status: 404, json: null }) }, 123), null, "404");
+  eq(await ollamaMod.fetchOllama({ FetchAsync: async () => ({ ok: true, status: 200, json: {} }) }, 123), null, "resposta sem models");
+  eq(await ollamaMod.fetchOllama({ FetchAsync: async () => { throw new Error("boom"); } }, 123), null, "exceção vira 'sem Ollama'");
+});
+
+test("ollama: fetchOllama coleta /api/tags e /api/show de cada modelo", async () => {
+  const calls = [];
+  const http = {
+    FetchAsync: async (req) => {
+      calls.push(req.url);
+      if (req.url.endsWith("/api/tags")) {
+        return resp({
+          models: [
+            { name: "bonsai-2.5:27b", modified_at: "2026-12-28T10:00:00Z", size: 17000000000, details: { family: "bonsai", parameter_size: "27B", quantization_level: "Q4_K_M" } },
+            { name: "qwen3-embedding:0.6b", size: 600000000, details: { family: "qwen3-em" } },
+          ],
+        });
+      }
+      if (req.url.endsWith("/api/show")) {
+        eq(req.method, "POST", "o /api/show é POST com o nome no corpo");
+        const model = JSON.parse(req.body).model;
+        if (model === "bonsai-2.5:27b") return resp({ parameters: { num_ctx: 65536 }, capabilities: ["completion", "tools"] });
+        return resp({ capabilities: ["embedding"], parameters: { num_ctx: 8192 } });
+      }
+      return { ok: false, status: 404, headers: {}, text: "", error: "x" };
+    },
+  };
+  const r = await ollamaMod.fetchOllama(http, 999, { now: () => 999 });
+  eq(r.fetchedAt, 999);
+  eq(r.models.length, 2);
+  const b = r.models[0];
+  eq(b.name, "bonsai-2.5:27b");
+  eq(b.ctx, 65536);
+  eq(b.tools, true);
+  eq(b.embedding, false);
+  eq(b.params, "27B");
+  eq(b.quant, "Q4_K_M");
+  eq(b.sizeBytes, 17000000000);
+  eq(b.modifiedAt, Date.parse("2026-12-28T10:00:00Z"));
+  const q = r.models[1];
+  eq(q.embedding, true, "qwen3-embedding é embedding");
+  eq(q.ctx, 8192);
+  assert(calls.some((u) => u === ollamaMod.OLLAMA_BASE + "/api/show"), "deveria chamar /api/show de cada modelo");
+});
+
+test("ollama: variantes do mesmo modelo com contextos diferentes viram UMA família", () => {
+  const fams = ollamaMod.groupLocalModels(ollamaCache(Date.now()).models);
+  eq(fams.length, 4, "bonsai-2.5:27b e :27b-32k são um item; 27b e 14b seriam dois");
+  const bonsai = fams.find((f) => f.base === "bonsai-2.5:27b");
+  eq(bonsai.variants.length, 2, "as duas janelas ficam listadas como variantes");
+  eq(bonsai.variants.map((v) => v.ctx), [65536, 32768], "a base (sem sufixo) primeiro, depois a menor");
+  assert(!fams.some((f) => f.base === "bonsai-2.5:14b"), "não pode existir família fantasma");
+  const emb = fams.find((f) => f.base === "qwen3-embedding:0.6b");
+  assert(emb.embedding, "a família do embedding vem marcada");
+  eq(fams.map((f) => f.base).sort(), ["bonsai-2.5:27b", "glimmer-unbound:30b", "qwen-heretic:27b", "qwen3-embedding:0.6b"].sort(), "os outros itens da máquina de referência");
+});
+
+test("ollama: buildViewModel separa os locais da lista principal, casa ranking e marca embedding", () => {
+  const now = Date.now();
+  const cache = makeCache({ ollama: ollamaCache(now) });
+  cache.ollama.models.push(
+    ollamaMod.trimOllamaModel({ name: "alpha-um:27b", details: { parameter_size: "27B" } }, { parameters: { num_ctx: 65536 }, capabilities: ["completion"] })
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+
+  // a lista principal continua SÓ o catálogo conectado
+  eq(view.models.length, 6, "nenhum modelo local pode entrar em view.models");
+  assert(!view.models.some((m) => m.local), "nenhum cartão do catálogo pode se dizer local");
+
+  assert(view.local.present, "visão local presente");
+  eq(view.local.count, 6, "contagem de tags instaladas");
+  eq(view.local.chat.length, 4, "4 famílias de conversa (bonsai, qwen-heretic, glimmer e alpha-um)");
+  eq(view.local.embeddings.length, 1, "qwen3-embedding separado como embedding");
+
+  const bonsai = view.local.chat.find((m) => m.name === "bonsai-2.5:27b");
+  eq(bonsai.localVariants.length, 2);
+  eq(bonsai.limit.context, 65536);
+  eq(bonsai.className, "free", "custo zero");
+  eq(bonsai.tiers[0].input, 0);
+  assert(bonsai.capabilities.tools, "suporte a ferramentas do /api/show");
+  assert(bonsai.warnings.some((w) => /máquina|nothing leaves/i.test(w)), "nota de privacidade (não sai da máquina)");
+  assert(bonsai.dims.general == null, "sem casamento não há nota");
+  eq(bonsai.bench.evidence.overall, null, "nenhuma confiança inventada");
+
+  const alpha = view.local.chat.find((m) => m.name === "alpha-um:27b");
+  assert(alpha.bench.lm && alpha.bench.lm.hits.overall, "alpha-um:27b casa com 'Alpha Um' da LMArena");
+  assert(alpha.bench.aa, "e também com a Artificial Analysis");
+  assert(alpha.dims.general != null, "com casamento, a nota existe de verdade");
+  assert(/nome sem o tamanho/.test(alpha.bench.lm.via), "o casamento registra que veio do nome sem o tamanho");
+  assert(alpha.bench.speed == null, "velocidade da AA NÃO vale para modelo local (hardware diferente)");
+
+  const emb = view.local.embeddings[0];
+  assert(emb.embedding, "embedding marcado");
+  assert(emb.badges.some((b) => b.text === i18n.PT.card.embeddingBadge), "selo EMBEDDING no cartão");
+  assert(emb.warnings.some((w) => /embedding/i.test(w)), "nota de que não é modelo de conversa");
+  eq(emb.dims.general, null, "embedding não recebe nota de conversa");
+});
+
+test("ollama: localCandidates tenta o nome-base e, depois, o nome sem o tamanho", () => {
+  const c1 = catalog.localCandidates("alpha-um:27b", aliases.entries);
+  eq(c1[0].key, "alpha um 27b");
+  assert(c1.some((c) => c.key === "alpha um" && c.via === "nome sem o tamanho"), "o candidato sem o tamanho vem depois");
+  const c2 = catalog.localCandidates("qwen3-235b-a22b", aliases.entries);
+  assert(c2.some((c) => c.key === "qwen3"), "MoE: tira '235b' e 'a22b'");
+  const c3 = catalog.localCandidates("bonsai-2.5:27b", aliases.entries);
+  assert(c3.some((c) => c.key === "bonsai 2 5 27b" && c.via === "nome"), "o nome-base completo é o primeiro candidato");
+  assert(c3.some((c) => c.key === "bonsai 2 5"), "o tamanho (27b) sai como candidato seguinte");
+  assert(!c3.some((c) => c.key === "bonsai" || c.key === "bonsai 2"), "a versão (2.5) não é tamanho: não pode ser tirada");
+});
+
+test("interface: sem Ollama a aba Locais não existe e nada muda", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", {}));
+  let tabs = null;
+  (function walk(n) {
+    if (tabs || n == null || typeof n !== "object") return;
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (n.type === "tabs") {
+      tabs = n;
+      return;
+    }
+    walk(n.children);
+  })(tree);
+  assert(tabs, "barra de abas deveria existir");
+  eq((tabs.props.items || []).some((i) => i.id === "locais"), false, "sem Ollama não pode existir aba Locais");
+});
+
+test("interface: aba Locais mostra selo LOCAL, variantes, ranking casado e embedding separado", () => {
+  const now = Date.now();
+  const cache = makeCache({ ollama: ollamaCache(now) });
+  cache.ollama.models.push(
+    ollamaMod.trimOllamaModel({ name: "alpha-um:27b", details: { parameter_size: "27B" } }, { parameters: { num_ctx: 65536 }, capabilities: ["completion"] })
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const texts = renderTexts("lista", view, { strings: S, prefs: { tab: "locais" } });
+    assert(texts.some((t) => t === S.card.localBadge), "selo LOCAL no cartão");
+    assert(texts.some((t) => t === fill(S.local.variantTag, { tag: "32k", ctx: fmt.fmtTokens(32768) })), "pill da variante -32k com o contexto");
+    assert(texts.some((t) => t === fmt.fmtTokens(65536)), "pill da variante base");
+    assert(texts.some((t) => t === S.local.noRank), "'sem dados de ranking' quando não casa");
+    assert(texts.some((t) => t.indexOf(S.local.privacy.slice(0, 8)) === 0), "nota de privacidade");
+    assert(texts.some((t) => t === S.card.embeddingBadge), "selo EMBEDDING");
+    assert(texts.some((t) => t === S.local.embeddingsTitle), "seção própria para embeddings");
+    assert(texts.some((t) => t === "90/100"), "o alpha-um local casado mostra a nota (90/100)");
+    // rótulo e contagem da aba ficam na barra de abas (props.items), cobertos no
+    // teste próprio da barra ("barra de abas ganha Locais")
+  }
+});
+
+test("interface: aba Locais com Ollama parado mostra aviso e saída (sem erro)", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const texts = renderTexts("lista", view, { strings: S, prefs: { tab: "locais" } });
+    assert(texts.some((t) => t.indexOf(S.local.offlineNote.slice(0, 8)) === 0), "aviso de Ollama parado");
+    assert(texts.some((t) => t === S.local.backToList), "botão de voltar para Todos");
+  }
+});
+
+test("interface: barra de abas ganha Locais com a contagem de famílias locais", () => {
+  const now = Date.now();
+  const cache = makeCache({ ollama: ollamaCache(now) });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  const tabItems = (S, over) => {
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", Object.assign({ strings: S }, over || {})));
+    let tabs = null;
+    (function walk(n) {
+      if (tabs || n == null || typeof n !== "object") return;
+      if (Array.isArray(n)) return n.forEach(walk);
+      if (n.type === "tabs") {
+        tabs = n;
+        return;
+      }
+      walk(n.children);
+    })(tree);
+    assert(tabs, "barra de abas deveria existir");
+    return tabs.props.items || [];
+  };
+  const items = tabItems(i18n.PT, null);
+  const locais = items.find((i) => i.id === "locais");
+  assert(locais, "a aba Locais deveria aparecer");
+  eq(locais.badge, "4", "3 famílias de conversa + 1 embedding");
+  eq(locais.label, i18n.PT.tabs.locais, "rótulo PT");
+  // filtros locais (contexto mínimo) encolhem a contagem da aba
+  const filtered = tabItems(i18n.PT, { prefs: { filters: { provider: "all", minContext: 60000, tools: false, vision: false } } });
+  eq(filtered.find((i) => i.id === "locais").badge, "1", "só a família com variante de 65 mil passa do filtro");
+});
+
+test("interface: filtros da aba Locais combinam busca e contexto mínimo (provedor não se aplica)", () => {
+  const now = Date.now();
+  const cache = makeCache({ ollama: ollamaCache(now) });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  const local = view.local.chat.concat(view.local.embeddings);
+  const F = (filters, search) => uiMod.filterLocalFamilies(local, { filters: Object.assign({ provider: "all", minContext: 0, tools: false, vision: false }, filters || {}) }, search || "");
+  eq(F({}).length, 4, "sem filtros: todas as famílias");
+  eq(F({ minContext: 20000 }).length, 1, "só bonsai tem variante acima de 20 mil");
+  eq(F({ tools: true }).length, 1, "só o bonsai declara suporte a ferramentas no /api/show");
+  // o provedor não filtra locais (todos são do mesmo "provedor": o Ollama)
+  eq(F({ provider: "!ollama" }).length, 4, "o filtro de provedor não corta os locais");
+  eq(F({ provider: "google" }).length, 4, "nem o de inclusão");
+  const s = F({}, "qwen-heretic");
+  eq(s.length, 1);
+  eq(s[0].name, "qwen-heretic:27b");
+  eq(F({}, "embedding").length, 1, "a busca alcança a família de embedding");
+});
+
+test("interface: ajuda cita o Ollama (parágrafo + fonte) e o relatório diz 'SEM OLLAMA', não erro", () => {
+  const now = Date.now();
+  const cache = makeCache({ ollama: ollamaCache(now) });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const H = S.help;
+    const texts = renderTexts("ajuda", view, {
+      strings: S,
+      state: { report: [{ id: "ollama", label: S.refresh.labels.ollama, status: "offline", detail: S.refresh.ollamaOffline }] },
+    });
+    // o parágrafo dos modelos locais (último do bloco "escopo") tem que aparecer:
+    // antes, o help fixava lines[0..3] e o texto novo era morto.
+    const esc = H.sections.escopo.lines;
+    assert(
+      texts.some((t) => t.indexOf(esc[esc.length - 1].slice(0, 30)) === 0),
+      "o parágrafo dos modelos locais do Ollama aparece na Ajuda"
+    );
+    // linha da fonte na seção "Fontes, datas e cache"
+    assert(texts.some((t) => t.indexOf(H.src.ollama.split("{")[0]) === 0), "a fonte Ollama local aparece com a data da última consulta");
+    // status "offline" no relatório: rótulo próprio, nunca "FALHOU"
+    assert(texts.some((t) => t === H.rep.offline), "o relatório usa o rótulo de 'sem Ollama'");
+    assert(!texts.some((t) => t === H.rep.failed), "Ollama parado não pode aparecer como falha");
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -2051,11 +2456,61 @@ async function runTestsAsync() {
     eq(r.cache.meta.catalog.status, "ok");
   });
 
+  await testAsync("ollama: atualização registra os modelos locais; sem Ollama não é erro", async () => {
+    const t0 = 1766762400000;
+    const ollamaHttp = fakeHttp((req) => {
+      if (req.url.includes("localhost:11434/api/tags")) {
+        return resp({ models: [{ name: "bonsai-2.5:27b", size: 17000000000, details: { parameter_size: "27B", quantization_level: "Q4_K_M" } }] });
+      }
+      if (req.url.includes("localhost:11434/api/show")) {
+        return resp({ parameters: { num_ctx: 65536 }, capabilities: ["completion", "tools"] });
+      }
+      return { ok: false, status: 404, headers: {}, text: "", error: "not found" };
+    });
+    const r = await sources.runRefresh(Object.assign({}, baseRefreshOpts, { http: ollamaHttp }));
+    eq(r.cache.ollama.models.length, 1, "o modelo instalado entra no cache");
+    eq(r.cache.ollama.models[0].ctx, 65536, "contexto do /api/show");
+    eq(r.cache.meta.ollama.status, "ok");
+    const rep = r.report.find((x) => x.id === "ollama");
+    assert(rep, "deveria haver linha do Ollama no relatório");
+    eq(rep.status, "ok");
+    const view = catalog.buildViewModel({ cache: r.cache, manual: manual, now: t0 });
+    eq(view.local.chat.length, 1, "a visão enxerga a família local");
+    eq(view.local.chat[0].localVariants.length, 1);
+    eq(view.models.length, 2, "a lista principal continua só com os 2 conectados do catálogo");
+
+    // sem Ollama em execução: cache anterior mantido, status "offline" e NUNCA erro
+    const r2 = await sources.runRefresh(
+      Object.assign({}, baseRefreshOpts, {
+        cache: r.cache,
+        http: fakeHttp(() => ({ ok: false, status: 0, headers: {}, text: "", error: "sem conexão" })),
+      })
+    );
+    eq(r2.cache.ollama.models.length, 1, "Ollama parado mantém o último bom cache (modelos continuam instalados)");
+    eq(r2.cache.meta.ollama.status, "offline");
+    const rep2 = r2.report.find((x) => x.id === "ollama");
+    eq(rep2.status, "offline", "status offline, não 'falhou'");
+    assert(r2.report.every((x) => x.id !== "ollama" || x.status !== "falhou"), "Ollama parado não pode virar erro na tela");
+    // janela curta de reconferência (local e barato), separada das fontes remotas
+    eq(sources.needsAutoUpdate(r2.cache, t0 + 10 * 60 * 1000), false, "10 min depois: ainda dentro da janela");
+    eq(sources.needsAutoUpdate(r2.cache, t0 + 16 * 60 * 1000), true, "16 min depois: vale reconferir ao abrir");
+    // atualização pontual (only) roda só o Ollama, sem tocar nas fontes remotas
+    const r3 = await sources.runRefresh(Object.assign({}, baseRefreshOpts, { cache: r2.cache, only: ["ollama"], http: ollamaHttp }));
+    eq(r3.report.length, 1, "a atualização pontual só relata o Ollama");
+    eq(r3.report[0].id, "ollama");
+    eq(r3.cache.meta.ollama.status, "ok", "voltou a responder: cache renovado");
+  });
+
   await testAsync("prazo: atualização automática só depois de 24 h e não insiste logo após falha", async () => {
     const t0 = 1766762400000;
     const fresh = await sources.runRefresh(Object.assign({}, baseRefreshOpts, { now: () => t0 }));
-    eq(sources.needsAutoUpdate(fresh.cache, t0 + 23 * 3600 * 1000), false, "23 h depois ainda está em dia");
-    eq(sources.needsAutoUpdate(fresh.cache, t0 + 24 * 3600 * 1000 + 1), true, "25 h depois vence");
+    // Fontes remotas: em dia por 24 h (o Ollama tem janela própria, curta).
+    eq(sources.isDue(fresh.cache.meta.aa, t0 + 23 * 3600 * 1000, false, true), false, "AA 23 h depois ainda está em dia");
+    eq(sources.isDue(fresh.cache.meta.lmarena, t0 + 23 * 3600 * 1000, false, true), false, "LMArena 23 h depois ainda está em dia");
+    // Ollama: janela de 15 min (local e barato) — não atrasa a reabertura do painel.
+    eq(sources.needsAutoUpdate(fresh.cache, t0 + 10 * 60 * 1000), false, "10 min depois nada venceu");
+    eq(sources.needsAutoUpdate(fresh.cache, t0 + 16 * 60 * 1000), true, "16 min depois o Ollama vence sozinho");
+    eq(sources.needsAutoUpdate(fresh.cache, t0 + 24 * 3600 * 1000 + 1), true, "25 h depois tudo vence");
     eq(sources.isDue(fresh.cache.meta.aa, t0 + 1000, true, false), true, "botão força mesmo em dia");
     // falha recente: em automático, espera 30 min
     const failedMeta = { lastAttempt: t0 + 25 * 3600 * 1000, lastSuccess: t0, status: "error" };

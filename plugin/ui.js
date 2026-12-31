@@ -12,7 +12,7 @@ const { LM_CATEGORIES } = require("./core/lmarena.js");
 const { normText } = require("./core/util.js");
 const { PT, fill } = require("./core/i18n.js");
 
-const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos"];
+const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos", "locais"];
 // Faixa de preço que cada aba impõe aos cartões: "Pagos por uso" só mostra oferta paga,
 // "Gratuitos" só gratuita e "Assinatura" só de plano. Abas sem faixa definida ficam null.
 const TAB_CLASS = { gratuitos: "free", pagos: "paid", assinatura: "plan" };
@@ -141,6 +141,7 @@ function viaName(S, via) {
   let s = String(via);
   if (s === "nome") return V.name;
   if (s === "nome (sem 'Free')") return V.nameNoFree;
+  if (s === "nome sem o tamanho") return V.nameNoSize;
   s = s.replace(/^alias do OpenRouter/, V.orAlias).replace(/^alias manual/, V.manual);
   s = s.replace(/confiança (alta|média|media|baixa)/g, function (m, g) {
     return g === "alta" ? V.high : g === "baixa" ? V.low : V.medium;
@@ -208,8 +209,16 @@ function filterBase(models, prefs, searchText) {
   const q = normText(searchText);
   const terms = q ? q.split(" ") : [];
   const f = prefs.filters || {};
+  const prov = String(f.provider || "all");
   return models.filter((m) => {
-    if (f.provider && f.provider !== "all" && String(m.providerId || "").toLowerCase() !== String(f.provider).toLowerCase()) return false;
+    // Provedor tri-estado: "all" = neutro; "x" = só x; "!x" = todos MENOS x
+    // (a exclusão corta a lista atual, combinada com os demais filtros).
+    if (prov !== "all") {
+      const mp = String(m.providerId || "").toLowerCase();
+      if (prov.charAt(0) === "!") {
+        if (mp === prov.slice(1).toLowerCase()) return false;
+      } else if (mp !== prov.toLowerCase()) return false;
+    }
     if (f.minContext && !(m.limit.context != null && m.limit.context >= f.minContext)) return false;
     if (f.tools && !m.capabilities.tools) return false;
     if (f.vision && !m.capabilities.vision) return false;
@@ -219,6 +228,38 @@ function filterBase(models, prefs, searchText) {
     }
     return true;
   });
+}
+
+/**
+ * Próximo estado do filtro de provedor no ciclo NEUTRO → INCLUIR (só ele) →
+ * EXCLUIR (todos menos ele) → NEUTRO. Clicar em "Todos os provedores" (ou em um
+ * provedor fora do ciclo) recomeça por "incluir"; um provedor diferente do atual
+ * também entra por "incluir" (o anterior volta a neutro sozinho).
+ */
+function cycleProviderFilter(current, providerId) {
+  const c = String(current == null ? "all" : current).trim().toLowerCase();
+  const v = String(providerId == null ? "" : providerId).trim().toLowerCase();
+  if (!v || v === "all") return "all";
+  if (c === v) return "!" + v;
+  if (c === "!" + v) return "all";
+  return v;
+}
+
+/** Estado do filtro de provedor para exibição: "all" | "include" | "exclude". */
+function providerFilterState(current) {
+  const c = String(current == null ? "all" : current).trim().toLowerCase();
+  if (c && c.charAt(0) === "!") return { mode: "exclude", id: c.slice(1) };
+  if (c && c !== "all") return { mode: "include", id: c };
+  return { mode: "all", id: "all" };
+}
+
+/** Rótulo do gatilho do provedor conforme o estado ("Todos os provedores",
+ *  "OpenRouter" ou "Todos menos OpenRouter"). */
+function providerTriggerText(S, options, state) {
+  if (state.mode === "all") return S.filters.providerAll;
+  const hit = options.find((o) => String(o.value).toLowerCase() === state.id);
+  const label = hit ? hit.label : state.id;
+  return state.mode === "exclude" ? fill(S.filters.providerExcept, { name: label }) : label;
 }
 
 function byTab(models, tab, favs, now) {
@@ -235,6 +276,8 @@ function byTab(models, tab, favs, now) {
       return models.filter((m) => m.connected);
     case "favoritos":
       return models.filter((m) => favs.includes(m.key));
+    case "locais":
+      return []; // a aba Locais não é um corte do catálogo: o corpo dela é outro
     default:
       return models;
   }
@@ -253,7 +296,18 @@ function renderList(ui, env) {
     ]);
   }
 
-  if (!data.models.length) {
+  // "Ao abrir": reconferir o Ollama local se a última consulta passou da janela
+  // (a ação tem guarda própria — no máximo uma consulta a cada 15 min).
+  try {
+    if (actions && typeof actions.pollOllama === "function") actions.pollOllama();
+  } catch (e) {}
+
+  // Modelos locais do Ollama: vivem À PARTE (aba "Locais"); nunca em data.models.
+  const localView = data.local || { present: false, fetchedAt: null, count: 0, chat: [], embeddings: [] };
+  const localAll = (localView.chat || []).concat(localView.embeddings || []);
+  const localFiltered = filterLocalFamilies(localAll, prefs, env.searchEditor.Text());
+
+  if (!data.models.length && !localAll.length) {
     return ui.col({ w: "full", h: "full", pad: 24, gap: 10, align: "center", justify: "center" }, [
       ui.icon("models", { size: 28, color: "text-weaker" }),
       ui.text(S.list.emptyTitle, { size: 15, weight: "semibold" }),
@@ -311,7 +365,9 @@ function renderList(ui, env) {
 
   // Contagens das abas também por família (uma família com oferta grátis e paga conta uma vez em cada aba).
   const counts = {};
-  for (const id of TAB_IDS) counts[id] = new Set(byTab(base, id, prefs.fav, now).map(famKeyOf)).size;
+  for (const id of TAB_IDS) {
+    counts[id] = id === "locais" ? localFiltered.length : new Set(byTab(base, id, prefs.fav, now).map(famKeyOf)).size;
+  }
 
   // Fronteira sobre as ofertas filtradas (não só as visíveis na aba): o selo não pisca
   // quando o usuário troca a oferta ativa do cartão.
@@ -390,7 +446,9 @@ function renderList(ui, env) {
           kind: "provider",
           label: S.filters.provider,
           value: (prefs.filters && prefs.filters.provider) || "all",
+          text: providerTriggerText(S, providerOptions(S, data), providerFilterState((prefs.filters && prefs.filters.provider) || "all")),
           options: providerOptions(S, data),
+          excluded: providerFilterState((prefs.filters && prefs.filters.provider) || "all").mode === "exclude",
         }),
       ]),
       ui.button({
@@ -453,6 +511,7 @@ function renderList(ui, env) {
     ])
   );
 
+  const isLocalTab = prefs.tab === "locais";
   header.push(
     ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
       ui.text(S.list.scenario, { size: 11, color: "text-weak" }),
@@ -466,14 +525,29 @@ function renderList(ui, env) {
           label: fill(S.list.scenarioTokens, { label: scenarioLabelOf(S, s), in: fmt.fmtTokens(s.input), out: fmt.fmtTokens(s.output) }),
         })),
       }),
-      ui.text(fill(S.list.showing, { shown: shown.length, total: familyIndex.size, profile: profileLabelOf(S, profile.id), sort: ctx.sortLabel }), {
-        size: 11,
-        color: "text-weaker",
-      }),
+      ui.text(
+        fill(S.list.showing, {
+          shown: isLocalTab ? localFiltered.length : shown.length,
+          total: isLocalTab ? localAll.length : familyIndex.size,
+          profile: profileLabelOf(S, profile.id),
+          sort: ctx.sortLabel,
+        }),
+        { size: 11, color: "text-weaker" }
+      ),
     ])
   );
 
   const headerBox = ui.col({ w: "full", px: 12, pt: 10, pb: 8, gap: 7, border: "border-weak", borderWidth: 0 }, header);
+
+  // ---------------- Aba "Locais": corpo próprio (modelos do Ollama) ----------------
+  if (isLocalTab) {
+    const localEval = rank.evaluate(
+      localFiltered.filter((m) => !m.embedding),
+      { profileId: prefs.profile, input: prefs.tokensIn, output: prefs.tokensOut, fx: prefs.fx }
+    );
+    const sortedLocal = rank.sortModels(localFiltered, prefs.sort, localEval);
+    return ui.col({ w: "full", h: "full", gap: 0 }, [headerBox, renderLocalBody(ui, env, localView, sortedLocal, localEval)]);
+  }
 
   // ---------------- Lista ----------------
   if (!shown.length) {
@@ -556,7 +630,15 @@ function providerOptions(S, data) {
 // O menu é conteúdo do plugin dentro do popover do host: a altura nasce do conteúdo,
 // então todas as opções aparecem de uma vez, sem rolagem (o ui.select nativo rola).
 const PICKERS = {
-  provider: { width: 260, title: (S) => S.filters.provider, pick: (env, v) => env.actions.setFilter({ provider: v }) },
+  provider: {
+    width: 260,
+    title: (S) => S.filters.provider,
+    // Tri-estado: cada clique no MESMO provedor alterna incluir → excluir → neutro.
+    pick: (env, v) => {
+      const cur = env.prefs && env.prefs.filters ? env.prefs.filters.provider : "all";
+      env.actions.setFilter({ provider: cycleProviderFilter(cur, v) });
+    },
+  },
   profile: { width: 240, title: (S) => S.list.profileLabel, pick: (env, v) => env.actions.setProfile(v) },
   sort: { width: 230, title: (S) => S.list.sortLabel, pick: (env, v) => env.actions.setSort(v) },
   scenario: { width: 300, title: (S) => S.list.scenario, pick: (env, v) => env.actions.setScenario(v) },
@@ -582,7 +664,8 @@ const PICK_ROW_TEXT = Object.freeze({ size: 13, weight: "regular", lineHeight: 1
 // Só uma lista maior que isto ganha rolagem (para caber na tela); as demais crescem à vontade.
 const PICK_SCROLL_OVER = 14;
 
-/** Gatilho do seletor: abre e fecha o popover do campo, com as opções no `data`. */
+/** Gatilho do seletor: abre e fecha o popover do campo, com as opções no `data`.
+ *  `spec.excluded` (só no provedor) rende o ✕ laranja de "todos menos X". */
 function pickerTrigger(ui, env, spec) {
   const def = PICKERS[spec.kind];
   const open = !!(env.popover && typeof env.popover.IsOpen === "function" && env.popover.IsOpen(pickerId(spec.kind)));
@@ -620,28 +703,37 @@ function pickerTrigger(ui, env, spec) {
       },
     },
     [
+      spec.excluded ? ui.icon("close", { key: "excl", size: 13, color: "status-warning", shrink: false }) : null,
       ui.text(text, PICKED_TEXT, { shrink: true, minW: 0, grow: 1, maxW: 260 }),
       ui.icon("chevron-down", { size: 16, color: "icon-weak", shrink: false }),
     ]
   );
 }
 
-/** Conteúdo do popover: uma linha por opção, com o visto no valor escolhido. */
+/** Conteúdo do popover: uma linha por opção, com o visto no valor escolhido.
+ *  No provedor, cada linha mostra o estado do tri-estado: ✓ (só ele) ou
+ *  ✕ laranja + selo "excluído" (todos menos ele). */
 function renderPicker(ui, data, env) {
   const S = env.strings;
   const kind = data ? data.kind : null;
   const def = PICKERS[kind];
   const options = data && Array.isArray(data.options) ? data.options : [];
   const value = data ? data.value : undefined;
+  const provState = kind === "provider" ? providerFilterState(value) : null;
   const rows = options.map((o, i) => {
     const active = String(o.value) === String(value);
+    const excluded = !!(provState && provState.mode === "exclude" && String(o.value).toLowerCase() === provState.id);
     const children = [ui.text(o.label, PICK_ROW_TEXT)];
     if (active) children.push(ui.icon("check", { size: 14, color: "icon-base" }));
+    if (excluded) {
+      children.push(ui.badge({ key: "opt-ex", text: S.filters.providerExcluded, variant: "warning" }));
+      children.push(ui.icon("close", { size: 14, color: "status-warning" }));
+    }
     return ui.row(
       {
         key: "opt-" + i,
         role: "button",
-        label: o.label,
+        label: excluded ? o.label + " (" + S.filters.providerExcluded + ")" : o.label,
         w: "full",
         minH: 28,
         px: 10,
@@ -663,6 +755,14 @@ function renderPicker(ui, data, env) {
       children
     );
   });
+  // Dica do tri-estado no topo do menu do provedor (descobrir o ciclo pelo rótulo é caro).
+  if (provState && rows.length) {
+    rows.unshift(
+      ui.row({ key: "hint", w: "full", px: 10, py: 4, align: "center" }, [
+        ui.text(S.filters.providerCycleHint, { size: 10, color: "text-weaker", wrap: true }),
+      ])
+    );
+  }
   const props = {
     key: "modelos-picker",
     role: "list",
@@ -732,6 +832,9 @@ function statusBlock(ui, env, data) {
   else chip(S.status.chips.lmNone, "warning");
   if (data.md.fetchedAt) chip(fill(S.status.chips.md, { date: fmt.fmtDate(data.md.fetchedAt) }));
   if (data.or.fetchedAt) chip(fill(S.status.chips.or, { date: fmt.fmtDate(data.or.fetchedAt) }));
+  if (data.local && data.local.present && data.local.fetchedAt) {
+    chip(fill(S.status.chips.ollama, { n: data.local.count || 0, date: fmt.fmtDate(data.local.fetchedAt) }));
+  }
   children.push(ui.row({ w: "full", gap: 4, wrap: true, align: "center" }, chips));
 
   const warn = [];
@@ -860,6 +963,218 @@ function emptyTab(ui, env, prefs) {
     ui.text(msg, { size: 12, color: "text-weak", wrap: true, textAlign: "center" }),
     ui.button({ text: S.list.emptyClear, size: "small", variant: "ghost", onPress: () => actions.clearFilters() }),
   ]);
+}
+
+// ---------------------------------------------------------------------------
+// Modelos locais do Ollama (aba "Locais")
+// ---------------------------------------------------------------------------
+
+/** Filtros aplicáveis às famílias locais: busca, contexto mínimo, ferramentas e
+ *  visão. O filtro de provedor NÃO se aplica (todos os locais são do Ollama) —
+ *  ele governa os provedores do catálogo. Uma família passa no contexto mínimo
+ *  quando QUALQUER variante atende (basta escolher essa variante no pill). */
+function filterLocalFamilies(models, prefs, searchText) {
+  const q = normText(searchText);
+  const terms = q ? q.split(" ") : [];
+  const f = prefs.filters || {};
+  return (models || []).filter((m) => {
+    if (f.minContext && !(m.localVariants && m.localVariants.some((v) => v.ctx != null && v.ctx >= f.minContext))) return false;
+    if (f.tools && !m.capabilities.tools) return false;
+    if (f.vision && !m.capabilities.vision) return false;
+    if (terms.length) {
+      const hay = normText(m.name + " " + m.fullId + " " + m.providerLabel + " " + (m.localVariants || []).map((v) => v.id).join(" "));
+      for (const t of terms) if (!hay.includes(t)) return false;
+    }
+    return true;
+  });
+}
+
+/** Tamanho em disco legível: "17,1 GB". */
+function fmtBytes(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  if (n >= 1000 * 1000 * 1000) return fmt.fmtNumber(n / (1000 * 1000 * 1000), 1) + " GB";
+  if (n >= 1000 * 1000) return fmt.fmtNumber(n / (1000 * 1000), 1) + " MB";
+  return fmt.fmtInt(n) + " B";
+}
+
+/** Corpo da aba "Locais": cabeçalho da fonte + cartões por família (chats primeiro,
+ *  embeddings em seção própria, nunca misturados como conversa). */
+function renderLocalBody(ui, env, localView, families, evaluation) {
+  const S = env.strings;
+
+  if (!families || !families.length) {
+    const kids = [];
+    if (!localView.present) {
+      kids.push(ui.icon("models", { size: 22, color: "text-weaker" }));
+      kids.push(ui.text(S.local.offlineNote, { size: 12, color: "text-weak", wrap: true, textAlign: "center" }));
+      kids.push(ui.text(S.local.offline, { size: 11, color: "text-weaker", wrap: true, textAlign: "center", mono: true }));
+    } else if (!localView.count) {
+      kids.push(ui.icon("models", { size: 22, color: "text-weaker" }));
+      kids.push(ui.text(S.local.empty, { size: 12, color: "text-weak", wrap: true, textAlign: "center" }));
+    } else {
+      kids.push(ui.icon("magnifying-glass", { size: 22, color: "text-weaker" }));
+      kids.push(ui.text(S.list.emptyFiltered, { size: 12, color: "text-weak", wrap: true, textAlign: "center" }));
+      kids.push(
+        ui.button({ text: S.list.emptyClear, size: "small", variant: "ghost", onPress: () => env.actions.clearFilters() })
+      );
+    }
+    if (env.prefs.tab !== "todos") {
+      kids.push(ui.button({ text: S.local.backToList, size: "small", variant: "ghost", onPress: () => env.actions.setTab("todos") }));
+    }
+    return ui.col({ w: "full", grow: 1, pad: 24, gap: 8, align: "center", justify: "center" }, kids);
+  }
+
+  const out = [];
+  out.push(ui.text(S.local.title, { key: "lt", size: 14, weight: "semibold", color: "text-strong" }));
+  out.push(ui.text(S.local.subtitle, { key: "ls", size: 11, color: "text-weak" }));
+  if (localView.fetchedAt) {
+    out.push(
+      ui.text(
+        fill(S.local.updated, { date: fmt.fmtDateTime(localView.fetchedAt), age: ageOf(localView.fetchedAt, env.now(), S) }),
+        { key: "lu", size: 10, color: "text-weaker" }
+      )
+    );
+  }
+
+  const chats = families.filter((m) => !m.embedding);
+  const embeddings = families.filter((m) => m.embedding);
+  for (const m of chats) out.push(renderLocalCard(ui, env, m, evaluation));
+  if (embeddings.length) {
+    out.push(ui.divider({ key: "emb-div" }));
+    out.push(ui.text(S.local.embeddingsTitle, { key: "emb-t", size: 12, weight: "semibold", color: "text-strong" }));
+    for (const m of embeddings) out.push(renderLocalCard(ui, env, m, evaluation));
+  }
+
+  return ui.col({ w: "full", grow: 1, scrollY: true, px: 12, py: 10, gap: 8, fill: "bg-base" }, out);
+}
+
+/** Cartão de uma família local (modelos do Ollama): selo LOCAL, custo zero, nota de
+ *  privacidade, variantes com contexto próprio e nota de ranking quando há casamento
+ *  exato — sem correspondência, "sem dados de ranking" e nenhuma nota inventada. */
+function renderLocalCard(ui, env, m, evaluation) {
+  const S = env.strings;
+  const state = env.state;
+  const actions = env.actions;
+
+  // Variante ativa: a mesma mecânica das ofertas do catálogo (state.ui["offer:<família>"]).
+  const variants = m.localVariants || [];
+  const savedKey = state && state.ui ? state.ui["offer:" + m.key] : null;
+  let v = savedKey ? variants.find((x) => x.id === savedKey) : null;
+  if (!v) v = variants[0];
+
+  const e = evaluation ? evaluation.byKey.get(m.key) : null;
+  const fit = e && e.fit ? e.fit : null;
+  const isEmbedding = !!m.embedding;
+  const evBadge = evidenceBadge(S, m.bench && m.bench.evidence ? m.bench.evidence : null);
+
+  // ---- coluna esquerda ----
+  const left = [];
+  left.push(
+    ui.row({ key: "badges", w: "full", align: "center", gap: 5, wrap: true }, [
+      ...m.badges.map((b, i) => ui.badge({ key: "b-" + i, text: b.text, variant: b.variant })),
+      v && v.tools ? ui.badge({ key: "b-tools", text: S.card.tools, variant: "subtle" }) : null,
+      !isEmbedding && fit ? ui.badge({ key: "b-fit", text: fitBadgeText(S, fit), variant: fitVariant(fit.status) }) : null,
+      evBadge ? ui.badge({ key: "b-ev", text: evBadge.text, variant: evBadge.variant }) : null,
+    ])
+  );
+  left.push(ui.text(m.name, { key: "name", size: 15, weight: "semibold", color: "text-strong", noWrap: true, truncate: true }));
+  left.push(ui.text("ollama/" + (v ? v.id : m.id) + "  ·  " + m.providerLabel, { key: "id", size: 11, mono: true, color: "text-weaker", noWrap: true, truncate: true, selectable: true }));
+
+  // Variantes da mesma família (contextos diferentes): pills trocam a ativa.
+  if (variants.length > 1) {
+    left.push(
+      ui.row({ key: "vars", w: "full", align: "center", gap: 4, wrap: true }, [
+        ui.text(S.local.variantsLabel, { key: "vlabel", size: 11, color: "text-weak" }),
+        ...variants.map((x) =>
+          ui.pill({
+            key: "lv-" + x.id,
+            text: x.tag ? fill(S.local.variantTag, { tag: x.tag, ctx: fmt.fmtTokens(x.ctx) }) : fmt.fmtTokens(x.ctx),
+            pressed: v && x.id === v.id,
+            onPress: () => actions.setOffer(m.key, x.id),
+          })
+        ),
+      ])
+    );
+  }
+
+  // Meta: parâmetros, quantização, tamanho em disco, data de modificação.
+  const metaBits = [];
+  if (v && v.params) metaBits.push(v.params);
+  if (v && v.quant) metaBits.push(v.quant);
+  if (v && v.sizeBytes != null && fmtBytes(v.sizeBytes)) metaBits.push(fill(S.local.sizeOnDisk, { size: fmtBytes(v.sizeBytes) }));
+  if (v && v.modifiedAt) metaBits.push(fill(S.local.modified, { date: fmt.fmtDate(v.modifiedAt) }));
+  if (metaBits.length) left.push(ui.text(metaBits.join(" · "), { key: "meta", size: 11, color: "text-weak", noWrap: true, truncate: true }));
+
+  // Notas de ranking: só quando houve casamento exato nas bases.
+  const parts = scoreParts(m, S, { noSpeed: true });
+  left.push(
+    ui.text(
+      parts.length ? parts.join(" · ") + sourceSuffix(m, env.getView()) : S.local.noRank,
+      { key: "notes", size: 11, color: parts.length ? "text-base" : "text-weaker", noWrap: true, truncate: true }
+    )
+  );
+  if (!parts.length && !isEmbedding) {
+    left.push(ui.text(S.local.noRankHint, { key: "norank", size: 10, color: "text-weaker", noWrap: true, truncate: true }));
+  }
+
+  // Privacidade (e, no embedding, a nota de "não é conversa").
+  for (let i = 0; i < m.warnings.length; i++) {
+    left.push(
+      ui.row({ key: "w-" + i, w: "full", align: "center", gap: 4 }, [
+        ui.icon("warning", { size: 12, color: i === 0 ? "status-success" : "status-warning" }),
+        ui.text(m.warnings[i], { size: 11, color: "text-weak", grow: 1, wrap: true }),
+      ])
+    );
+  }
+
+  // ---- quadro da direita: contexto da variante ativa + nota ----
+  const boxTop = [
+    ui.text(v && v.ctx != null ? fill(S.card.boxCtx, { v: fmt.fmtTokens(v.ctx) }) : S.card.contextNone, {
+      key: "cv",
+      size: 15,
+      weight: "semibold",
+      color: "text-strong",
+      noWrap: true,
+      truncate: true,
+    }),
+    ui.text(S.card.boxNoOut, { key: "cs", size: 10, color: "text-weaker", noWrap: true, truncate: true }),
+  ];
+  const boxMid = [];
+  if (e && e.quality != null) boxMid.push(ui.progressBar({ key: "qbar", value: e.quality, max: 100, height: 4, tone: scoreTone(e.quality), w: "full" }));
+  const boxBot = isEmbedding
+    ? null
+    : [
+        ui.divider({ key: "cd" }),
+        ui.row({ key: "cr", w: "full", align: "center", gap: 4 }, [
+          ui.text(S.card.note, { key: "crl", size: 10, color: "text-weaker", grow: 1, noWrap: true }),
+          e && e.quality != null
+            ? ui.badge({ key: "crb", text: round0(e.quality) + "/100", variant: scoreTone(e.quality), mono: true })
+            : ui.badge({ key: "crb", text: S.local.noRank, variant: "subtle" }),
+        ]),
+      ];
+  const rightBox = ui.col(
+    { key: "costbox", w: 168, pad: 9, gap: 3, fill: "surface-2", radius: 8, justify: "between" },
+    [
+      ui.col({ key: "top", w: "full", gap: 3 }, boxTop),
+      boxMid.length ? ui.col({ key: "mid", w: "full", gap: 3 }, boxMid) : null,
+      boxBot ? ui.col({ key: "bot", w: "full", gap: 3 }, boxBot) : null,
+    ]
+  );
+
+  return ui.col(
+    { key: m.key, w: "full", pad: 11, gap: 6, fill: "surface-1", border: "border-weak", radius: 10, hover: "surface-hover" },
+    [
+      ui.row({ key: "cols", w: "full", gap: 10, align: "stretch" }, [
+        ui.col({ key: "left", grow: 1, minW: 0, gap: 4 }, left),
+        rightBox,
+      ]),
+      ui.row({ key: "actions", w: "full", align: "center", gap: 5, wrap: true }, [
+        ui.button({ key: "copy", text: S.card.copyId, icon: "copy", variant: "ghost", size: "small", onPress: () => actions.copyId(v ? v.id : m.id) }),
+        ui.text(S.local.cost, { key: "cost", size: 10, color: "text-weaker" }),
+      ]),
+    ]
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1607,12 +1922,18 @@ function renderHelp(ui, env) {
   // 1) O que o painel mostra
   const esc = H.sections.escopo;
   children.push(
-    helpSection(ui, env, "escopo", esc.title, [
-      para(ui, "e1", fill(esc.lines[0], { n: data ? data.models.length : 0, or: data ? data.models.filter((m) => m.providerId === "openrouter").length : 0, oc: data ? data.models.filter((m) => m.providerId === "opencode").length : 0 })),
-      para(ui, "e2", esc.lines[1]),
-      para(ui, "e3", esc.lines[2]),
-      para(ui, "e4", esc.lines[3]),
-    ])
+    helpSection(
+      ui,
+      env,
+      "escopo",
+      esc.title,
+      // Todos os parágrafos do bloco são renderizados (o primeiro recebe as contagens).
+      esc.lines.map((l, i) =>
+        i === 0
+          ? para(ui, "e1", fill(l, { n: data ? data.models.length : 0, or: data ? data.models.filter((m) => m.providerId === "openrouter").length : 0, oc: data ? data.models.filter((m) => m.providerId === "opencode").length : 0 }))
+          : para(ui, "e" + (i + 1), l)
+      )
+    )
   );
 
   // 2) Fontes e datas
@@ -1631,6 +1952,7 @@ function renderHelp(ui, env) {
       })
     );
     src.push(fill(H.src.fv, { date: data.freeVerify && data.freeVerify.checkedAt ? fmt.fmtDateTime(data.freeVerify.checkedAt) : H.src.noData }));
+    src.push(fill(H.src.ollama, { date: data.local && data.local.fetchedAt ? fmt.fmtDateTime(data.local.fetchedAt) : H.src.noData }));
     src.push(fill(H.src.cache, { date: fmt.fmtDateTime(data.savedAt), age: ageOf(data.savedAt, env.now(), S) }));
   }
   children.push(helpSection(ui, env, "fontes", H.sections.fontes.title, src.map((l, i) => para(ui, "f" + i, l))));
@@ -1679,7 +2001,18 @@ function renderHelp(ui, env) {
   const rep = [];
   if (state.report && state.report.length) {
     state.report.forEach((r, i) => {
-      const statusText = r.status === "ok" ? H.rep.ok : r.status === "falhou" ? H.rep.failed : r.status === "sem-chave" ? H.rep.nokey : r.status === "reserva" ? H.rep.fallback : H.rep.skip;
+      const statusText =
+        r.status === "ok"
+          ? H.rep.ok
+          : r.status === "falhou"
+            ? H.rep.failed
+            : r.status === "sem-chave"
+              ? H.rep.nokey
+              : r.status === "reserva"
+                ? H.rep.fallback
+                : r.status === "offline"
+                  ? H.rep.offline
+                  : H.rep.skip;
       rep.push(
         ui.row({ key: "rep-" + i, w: "full", gap: 6, align: "start" }, [
           ui.text(statusText, { size: 10, weight: "semibold", w: 70, color: r.status === "ok" ? "status-success" : r.status === "falhou" ? "status-danger" : "text-weak" }),
@@ -1716,5 +2049,10 @@ module.exports = {
   pickerTitle,
   pickerTrigger,
   renderPicker,
+  cycleProviderFilter,
+  providerFilterState,
+  providerTriggerText,
+  filterLocalFamilies,
+  renderLocalBody,
   PICKER_KINDS,
 };

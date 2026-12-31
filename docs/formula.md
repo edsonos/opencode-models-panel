@@ -139,6 +139,14 @@ O nome do catálogo conectado é comparado com as bases nesta ordem:
 
 Não há correspondência aproximada automática: gerações diferentes, snapshots diferentes e modos “Pro” não são unidos. Se nenhuma etapa casar, o modelo fica **Sem benchmark**.
 
+**Modelos locais do Ollama** (aba **Locais**) usam o mesmo casamento, sempre pelo nome-base (`bonsai-2.5:27b`, sem a tag da variante), nesta ordem:
+
+1. nome-base normalizado;
+2. alias manual revisado (mesma tabela acima);
+3. nome-base sem o sufixo de tamanho (`bonsai 2 5 27b` → `bonsai 2 5`) — só entra se as anteriores não casarem.
+
+Sem correspondência, o cartão mostra **“sem dados de ranking”** e nenhuma nota é inventada. Velocidade e TTFT ficam de fora de propósito: a AA mede no hardware dos provedores, não na sua máquina.
+
 ## 11. Limitações conhecidas
 
 - A AA mede velocidade por conta própria; o painel apenas exibe a média dela.

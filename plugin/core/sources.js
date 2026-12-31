@@ -6,6 +6,7 @@
 
 const { fetchAa } = require("./aa.js");
 const { fetchLmarena } = require("./lmarena.js");
+const ollama = require("./ollama.js");
 const { DAY_MS, deepClone, numOrNull } = require("./util.js");
 const { fmtIsoDate } = require("./format.js");
 const { PT, fill } = require("./i18n.js");
@@ -18,7 +19,7 @@ const SECRET_NAMES = {
   nvidia: "NVIDIA_API_KEY",
 };
 
-const SOURCE_IDS = ["catalog", "openrouter", "modelsdev", "aa", "lmarena"];
+const SOURCE_IDS = ["catalog", "openrouter", "modelsdev", "aa", "lmarena", "ollama"];
 
 const SOURCE_LABELS = {
   catalog: "Catálogo do OpenCode",
@@ -26,6 +27,7 @@ const SOURCE_LABELS = {
   modelsdev: "models.dev (capacidades)",
   aa: "Artificial Analysis (benchmarks e velocidade)",
   lmarena: "LMArena (preferência humana)",
+  ollama: "Ollama local",
 };
 
 function delay(ms) {
@@ -63,6 +65,7 @@ function emptyCache() {
     modelsdev: null,
     aa: null,
     lmarena: null,
+    ollama: null,
     meta: {},
   };
 }
@@ -235,6 +238,11 @@ function isDue(meta, nowMs, force, auto) {
 function needsAutoUpdate(cache, nowMs) {
   const meta = (cache && cache.meta) || {};
   for (const id of SOURCE_IDS) {
+    // Ollama: janela curta e própria (é local e barato — nunca tem cota nem chave).
+    if (id === "ollama") {
+      if (ollama.ollamaStale(meta.ollama, nowMs)) return true;
+      continue;
+    }
     if (isDue(meta[id], nowMs, false, true)) return true;
   }
   return false;
@@ -460,6 +468,37 @@ async function runRefresh(opts) {
       }
     } else {
       report.push({ id: "lmarena", label: LBL("lmarena"), status: "ignorado", detail: S.inDate });
+    }
+  }
+  stepIndex++;
+
+  // ---------------- 6) Ollama local (opcional: sem resposta NÃO é erro) ----------------
+  // Sempre confere quando a atualização roda (é local, barato e não tem cota):
+  // a janela de 15 min vale só para decidir se VALE ABRIR um ciclo automático
+  // (needsAutoUpdate / abertura do painel). Sem Ollama: status "offline" no
+  // relatório, cache anterior mantido e NENHUM erro na tela.
+  if (wanted("ollama")) {
+    progress("ollama", S.progress.ollama);
+    const t = now();
+    let res = null;
+    try {
+      res = await ollama.fetchOllama(opts.http, t, { now: now });
+    } catch (e) {
+      res = null;
+    }
+    if (res) {
+      work.ollama = res;
+      work.meta.ollama = { lastAttempt: t, lastSuccess: t, status: "ok", error: null, count: res.models.length };
+      report.push({ id: "ollama", label: LBL("ollama"), status: "ok", detail: fill(S.ollamaOk, { n: res.models.length }) });
+    } else {
+      work.meta.ollama = Object.assign({}, work.meta.ollama || {}, {
+        lastAttempt: t,
+        lastSuccess: (work.meta.ollama && work.meta.ollama.lastSuccess) || null,
+        status: "offline",
+        error: null,
+        count: work.ollama && Array.isArray(work.ollama.models) ? work.ollama.models.length : 0,
+      });
+      report.push({ id: "ollama", label: LBL("ollama"), status: "offline", detail: S.ollamaOffline });
     }
   }
 
