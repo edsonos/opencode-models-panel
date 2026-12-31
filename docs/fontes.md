@@ -34,8 +34,9 @@ A lista tem **somente** os modelos do catálogo conectado e habilitado do OpenCo
 ## Atualização e cache
 
 - Tudo fica em um cache local (`plugin-data/modelos/cache.json`), no máximo 100% local ao plugin.
-- Na abertura, o painel mostra o cache na hora e só atualiza automaticamente uma fonte se o último **sucesso** dela tiver mais de 24 h. Uma falha recente (menos de 30 min) não é repetida automaticamente para não insistir em fonte fora do ar.
-- O botão **Atualizar dados** força todas as fontes agora e mostra o progresso e um relatório por fonte (também visível na Ajuda).
+- Na abertura, o painel herda o cache da última atualização (com a data exibida) e só atualiza automaticamente uma fonte se o último **sucesso** dela tiver mais de 24 h. A leitura do cache tem retentativas curtas para não abrir vazio enquanto o diretório de dados é montado. Uma falha recente (menos de 30 min) não é repetida automaticamente para não insistir em fonte fora do ar.
+- O prazo é avaliado **somente na abertura**: se o OpenCode permanecer aberto e virar o dia, nada é atualizado nem aparece aviso de "vencido" até a próxima abertura. O usuário pode forçar quando quiser pelo botão **Atualizar dados**.
+- O botão **Atualizar dados** força todas as fontes agora, mostra o progresso e um relatório por fonte (também visível na Ajuda) e leva a rolagem da lista ao topo sem alterar aba, busca nem filtros.
 - Se uma fonte falhar (fora do ar, HTTP 429, tempo esgotado, sem chave), **o cache bom anterior é mantido** e o painel avisa a idade dos dados e o motivo. Sem internet, o painel continua útil com o último cache.
 - Tempos máximos por fonte na atualização: OpenRouter 25 s, models.dev 60 s, AA 65 s, LMArena 60 s, listas de free tier 15 s (sondas de confirmação: 12 s), Ollama local 4 s para a lista + orçamento de 10 s para os detalhes.
 - O **Ollama local** segue janela própria e curta (15 min): é reconferido ao abrir o painel e sempre em **Atualizar dados**, sem esperar as 24 h das fontes remotas. Sem resposta, o cache bom anterior é mantido, o relatório mostra **SEM OLLAMA** (nunca “falhou”) e a aba **Locais** simplesmente não existe.

@@ -9,12 +9,12 @@ with pricing, context, capabilities and benchmarks — and explains every recomm
 
 **English** · [Português (Brasil)](README.pt-BR.md)
 
-![Version](https://img.shields.io/badge/version-1.14.1-8a5cf6)
+![Version](https://img.shields.io/badge/version-1.14.2-8a5cf6)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
-![Tests](https://img.shields.io/badge/tests-132%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-135%20passing-brightgreen)
 
 ![Models panel in English](docs/screenshots/en-list.png)
 
@@ -192,7 +192,7 @@ behind.
 ## Development
 
 ```bash
-node tests/run-tests.js   # 132 unit tests
+node tests/run-tests.js   # 135 unit tests
 node tests/smoke.js       # full review over the real local cache
 ```
 

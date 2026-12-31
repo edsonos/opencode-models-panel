@@ -3656,6 +3656,63 @@ async function runTestsAsync() {
     const r5 = await freeverify.run(opts5);
     eq(opts5.http.calls.probes, ["google:" + neon], "mudança nas fontes reabre a sonda");
   });
+
+  await testAsync("abertura: cache da última atualização é exibido com data, sem tela vazia", async () => {
+    const now = Date.now();
+    const cache = makeCache({ ollama: ollamaCache(now) });
+    const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+    const texts = renderTexts("lista", view);
+    assert(texts.some((t) => t.includes(i18n.PT.status.updated.split("{")[0])), "mostra a data da última atualização");
+    assert(view.models.length > 0, "herda os modelos do cache salvo");
+    assert(!texts.includes(i18n.PT.list.emptyTitle), "não mostra a tela vazia quando há cache");
+    // Durante a leitura inicial do cache: carregando, não "nenhum modelo"
+    const emptyView = catalog.buildViewModel({ cache: {}, manual: manual, now: now });
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(emptyView, "lista", { state: { loading: true } }));
+    const loadingTexts = collectTexts(tree);
+    assert(loadingTexts.includes(i18n.PT.list.loading), "enquanto o cache é lido mostra carregando");
+    assert(!loadingTexts.includes(i18n.PT.list.emptyTitle), "não oferece 'Atualizar dados' como se não houvesse cache");
+  });
+
+  await testAsync("interface: atualização das fontes volta ao topo da lista sem alterar aba nem filtro", () => {
+    const now = Date.now();
+    const cache = makeCache({ ollama: ollamaCache(now) });
+    const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+    const over = { prefs: { tab: "gratuitos", filters: { provider: "openrouter", minContext: 0, tools: false, vision: false } } };
+    const tree1 = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", over));
+    const list1 = findNode(tree1, (n) => n.props && typeof n.props.key === "string" && n.props.key.indexOf("modelos-list|") === 0);
+    assert(list1, "lista principal presente");
+    const tree2 = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", Object.assign({}, over, { state: { updateSeq: 1 } })));
+    const list2 = findNode(tree2, (n) => n.props && typeof n.props.key === "string" && n.props.key.indexOf("modelos-list|") === 0);
+    assert(list2.props.key !== list1.props.key, "updateSeq troca a chave da lista (host recria o nó → topo)");
+    const mark = "|" + over.prefs.tab + "|";
+    assert(list1.props.key.slice(list1.props.key.indexOf(mark)) === list2.props.key.slice(list2.props.key.indexOf(mark)), "aba, filtros e busca permanecem idênticos");
+    // aba Locais também volta ao topo na atualização completa
+    const localOver = { prefs: { tab: "locais" } };
+    const loc1 = findNode(uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", localOver)), (n) => n.props && typeof n.props.key === "string" && n.props.key.indexOf("local-list|") === 0);
+    const loc2 = findNode(uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", Object.assign({}, localOver, { state: { updateSeq: 1 } }))), (n) => n.props && typeof n.props.key === "string" && n.props.key.indexOf("local-list|") === 0);
+    assert(loc1 && loc2 && loc1.props.key !== loc2.props.key, "a aba Locais também reinicia a rolagem");
+  });
+
+  await testAsync("abertura: vencimento avaliado só ao abrir, sem aviso se o dia virar com o painel aberto", () => {
+    // lastSuccess 23 h antes da abertura: não vence; congelar o relógio em openedAt
+    // impede que o ponto de aviso apareça quando o relógio passa das 24 h com o app aberto.
+    const openedAt = 1798750000000;
+    const st = {
+      schema: 1,
+      meta: { lastAttempt: openedAt - 23 * 3600 * 1000, lastSuccess: openedAt - 23 * 3600 * 1000, status: "ok", error: null },
+      sources: {}, overrides: fv.blankOverrides(), pending: [], warnings: [], resolved: {}, attempts: {}, noKey: false,
+      counts: { checked: 0, changed: 0, probed: 0 }, checkedAt: openedAt - 23 * 3600 * 1000,
+    };
+    eq(fv.viewState(st, openedAt).stale, false, "em dia na abertura: sem bolinha");
+    const view = catalog.buildViewModel({ cache: { freeVerify: st }, manual: manual, now: openedAt });
+    eq(view.freeVerify.stale, false, "o rebuild usa o instante da abertura, não o relógio corrente");
+    // 3 h depois (dia virou): o estado da tela permanece o mesmo até reabrir
+    eq(catalog.buildViewModel({ cache: { freeVerify: st }, manual: manual, now: openedAt }).freeVerify.stale, false, "sem aviso ao virar o dia com o painel aberto");
+    // Reabertura no dia seguinte (25 h após o último sucesso): vence e atualiza sozinho
+    const reopenedAt = openedAt + 25 * 3600 * 1000;
+    eq(fv.viewState(st, reopenedAt).stale, true, "na próxima abertura o prazo venceu");
+    eq(fv.isDue(st, reopenedAt, false, true), true, "a conferência automática dispara na abertura seguinte");
+  });
 }
 
 // ---------------------------------------------------------------------------

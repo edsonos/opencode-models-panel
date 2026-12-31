@@ -379,15 +379,24 @@ function renderList(ui, env) {
     ]);
   }
 
+  // Modelos locais do Ollama: vivem À PARTE (aba "Locais"); nunca em data.models.
+  const localView = data.local || { present: false, fetchedAt: null, count: 0, chat: [], embeddings: [] };
+  const localAll = (localView.chat || []).concat(localView.embeddings || []);
+
+  // Enquanto o cache inicial ainda está sendo lido, mostra carregando em vez da
+  // tela "nenhum modelo" (que só aparece se realmente não houver dados).
+  if (state.loading && !data.models.length && !localAll.length) {
+    return ui.col({ w: "full", h: "full", pad: 24, gap: 8, align: "center", justify: "center" }, [
+      ui.text(S.list.loading, { size: 13, color: "text-weak" }),
+    ]);
+  }
+
   // "Ao abrir": reconferir o Ollama local se a última consulta passou da janela
   // (a ação tem guarda própria — no máximo uma consulta a cada 15 min).
   try {
     if (actions && typeof actions.pollOllama === "function") actions.pollOllama();
   } catch (e) {}
 
-  // Modelos locais do Ollama: vivem À PARTE (aba "Locais"); nunca em data.models.
-  const localView = data.local || { present: false, fetchedAt: null, count: 0, chat: [], embeddings: [] };
-  const localAll = (localView.chat || []).concat(localView.embeddings || []);
   const localFiltered = filterLocalFamilies(localAll, prefs, env.searchEditor.Text());
 
   if (!data.models.length && !localAll.length) {
@@ -636,13 +645,15 @@ function renderList(ui, env) {
   }
 
   // Identidade dos FILTROS dentro da chave do nó: mudar aba, ordenação, perfil, cenário,
-  // tokens, filtros ou busca troca a chave e o host RECREIA a lista — a rolagem volta
-  // ao topo sozinha, sem precisar de API de scroll. Favoritos, comparação, oferta ativa,
+  // tokens, filtros ou busca — OU concluir uma atualização completa das fontes (updateSeq) —
+  // troca a chave e o host RECREIA a lista: a rolagem volta ao topo sozinha, sem precisar
+  // de API de scroll, mantendo aba e filtros. Favoritos, comparação, oferta ativa,
   // cotação e painéis ficam FORA da chave: interagir com um cartão não pode jogar a
   // lista para cima (a prova empírica: o version abaixo muda a cada ação e a rolagem
   // sobrevive — mesmo nó, mesma chave; chave nova, nó novo, topo).
   const f = prefs.filters || {};
   const resetTag = [
+    String(state.updateSeq || 0),
     String(prefs.tab),
     String(prefs.sort),
     String(prefs.profile),
@@ -1216,7 +1227,7 @@ function renderLocalBody(ui, env, localView, families, evaluation) {
     for (const m of embeddings) out.push(renderLocalCard(ui, env, m, evaluation));
   }
 
-  return ui.col({ w: "full", grow: 1, scrollY: true, px: 12, py: 10, gap: 8, fill: "bg-base" }, out);
+  return ui.col({ key: "local-list|" + String(env.state.updateSeq || 0), w: "full", grow: 1, scrollY: true, px: 12, py: 10, gap: 8, fill: "bg-base" }, out);
 }
 
 /** Cartão de uma família local (modelos do Ollama): selo LOCAL, custo zero, nota de

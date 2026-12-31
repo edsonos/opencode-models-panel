@@ -195,19 +195,23 @@ module.exports = plugin.defineWindow((ctx) => {
     refreshing: false,
     progress: null,
     report: null,
+    updateSeq: 0,
     hasKey: { aa: null, hf: null, or: null, gs: null, nv: null },
     ui: Object.assign({ filtersOpen: false, criteriaOpen: false }, helpOpenDefault),
   };
 
   let cache = null;
-  let viewData = buildViewModel({ cache: {}, manual: manual, now: Date.now() });
+  // Instante em que o painel foi aberto: a conferência diária (e o aviso de "vencido")
+  // é avaliada só na abertura, nunca por relógio enquanto o OpenCode permanece aberto.
+  const openedAt = Date.now();
+  let viewData = buildViewModel({ cache: {}, manual: manual, now: openedAt });
   let updating = null;
   // Última tentativa (bem-sucedida ou não) de reconferir o Ollama na abertura:
   // no máximo uma por janela, independentemente do estado do cache.
   let lastOllamaPoll = 0;
 
   function rebuild() {
-    viewData = buildViewModel({ cache: cache || {}, manual: manual, now: Date.now(), strings: strings });
+    viewData = buildViewModel({ cache: cache || {}, manual: manual, now: openedAt, strings: strings });
   }
 
   function isLive() {
@@ -457,6 +461,9 @@ module.exports = plugin.defineWindow((ctx) => {
         } catch (e) {
           plog("aviso: não consegui gravar o cache local.");
         }
+        // Atualização completa das fontes: troca a chave da lista e leva a rolagem
+        // ao topo sem mexer em aba, busca nem filtros (não vale para sondas pontuais).
+        if (!options.only) state.updateSeq = (state.updateSeq || 0) + 1;
         rebuild();
       }
       state.refreshing = false;
@@ -826,26 +833,42 @@ module.exports = plugin.defineWindow((ctx) => {
     },
   });
 
+  /** Lê o cache local na abertura, com retentativas curtas (o diretório de dados
+   *  pode ainda estar sendo montado quando o plugin inicia). Nunca apaga dados bons. */
+  async function readInitialCache() {
+    for (let i = 0; i < 10 && !cache; i++) {
+      try {
+        const raw = await App.ReadDataFileAsync("cache.json");
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.schema === 1) {
+            cache = parsed;
+            break;
+          }
+        }
+      } catch (e) {}
+      if (i < 9) await sleep(300);
+    }
+  }
+
   task.spawn(async () => {
+    // 1) Herda IMEDIATAMENTE os dados da última atualização — o painel nunca abre
+    //    vazio só porque a leitura do cache ou do cofre ainda não terminou.
+    await readInitialCache();
+    rebuild();
+    state.loading = false;
+    changed.Fire();
+
     try {
       await importSecrets();
     } catch (e) {}
     try {
       await refreshSecretStatus();
+      changed.Fire();
     } catch (e) {}
-    try {
-      const raw = await App.ReadDataFileAsync("cache.json");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.schema === 1) cache = parsed;
-      }
-    } catch (e) {
-      cache = null;
-    }
-    rebuild();
-    state.loading = false;
-    changed.Fire();
 
+    // 2) Avalia o prazo SÓ na abertura: se o OpenCode ficar aberto e virar o dia,
+    //    nada é disparado nem aparece aviso até a próxima abertura.
     let due = false;
     try {
       // Vence qualquer fonte normal OU a conferência de free tier (24 h desde a última).
