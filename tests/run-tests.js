@@ -1957,23 +1957,33 @@ test("interface: controles (Perfil, Ordenar, Cenário, Filtro, Critérios, Prove
     const keys = subtreeKeys(r);
     return wanted.every((k) => keys.has(k)) && keys.has("prov-group");
   });
-  assert(found, "Perfil, Ordenar, Cenário, Provedor (+ tags) e os botões de filtro devem dividir a mesma linha com quebra");
+  assert(found, "Perfil, Ordenar, Cenário, Provedor (+ tags) e o botão de Filtros devem dividir a mesma linha com quebra");
   const keys = subtreeKeys(found);
   assert(keys.has("prov-group"), "o grupo do provedor com as tags está nessa linha");
-  // A busca ocupa a largura inteira: existe uma box full contendo o campo.
-  const hasField = (n) => {
-    if (n == null || typeof n !== "object") return false;
-    if (Array.isArray(n)) return n.some(hasField);
-    if (n.type === "field") return true;
-    return hasField(n.children);
+  // A busca ocupa toda a horizontal: o próprio campo tem largura total (sem box no meio).
+  const findNode = (node, pred) => {
+    if (node == null || typeof node !== "object") return null;
+    if (Array.isArray(node)) {
+      for (const n of node) {
+        const hit = findNode(n, pred);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (pred(node)) return node;
+    return findNode(node.children, pred);
   };
-  const hasFullBoxWithField = (function search(n) {
+  const field = findNode(tree, (n) => n.type === "field");
+  assert(field, "o campo de busca existe");
+  eq(field.props.w, "full", "o campo de busca ocupa toda a horizontal da linha");
+  // O botão Critérios saiu daqui: ele mora agora na linha de cima, com "Mais detalhes".
+  const stillHere = (function scan(n) {
     if (n == null || typeof n !== "object") return false;
-    if (Array.isArray(n)) return n.some(search);
-    if (n.type === "box" && n.props && n.props.w === "full" && hasField(n.children)) return true;
-    return search(n.children);
-  })(tree);
-  assert(hasFullBoxWithField, "o campo de busca deve estar numa box de largura total");
+    if (Array.isArray(n)) return n.some(scan);
+    if (n.type === "button" && n.props && n.props.text === i18n.PT.list.criteria) return true;
+    return scan(n.children);
+  })(found);
+  assert(!stillHere, "Critérios não pode continuar na linha de baixo");
 });
 
 test("interface: 'Mais detalhes' some com as chips da lista e abre a tela Atualização de dados", () => {
@@ -2013,6 +2023,34 @@ test("interface: 'Mais detalhes' some com as chips da lista e abre a tela Atuali
     eq(link.props.text, S.status.moreDetails, "o link usa o texto do i18n");
     link.props.onPress();
     eq(opened.length, 1, "o link chama openUpdate");
+
+    // Critérios mudou para a linha de status, ao lado de "Mais detalhes".
+    let crit = null;
+    (function walk(n) {
+      if (crit || n == null || typeof n !== "object") return;
+      if (Array.isArray(n)) return n.forEach(walk);
+      if (n.type === "button" && n.props && n.props.key === "criteria-btn") {
+        crit = n;
+        return;
+      }
+      walk(n.children);
+    })(tree);
+    assert(crit, "o botão Critérios está na linha de status");
+    eq(crit.props.text, S.list.criteria, "com o rótulo do i18n");
+    const statusRow = (function findRow(n) {
+      if (n == null || typeof n !== "object") return null;
+      if (Array.isArray(n)) {
+        for (const x of n) {
+          const hit = findRow(x);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      const k = subtreeKeys(n);
+      if (n.type === "row" && k.has("more-details") && k.has("criteria-btn")) return n;
+      return findRow(n.children);
+    })(tree);
+    assert(statusRow, "Critérios e Mais detalhes dividem a mesma linha");
 
     // A data continua na lista.
     assert(texts.some((t) => t.indexOf(S.status.updated.split("{")[0]) === 0), "a linha de 'Dados atualizados em…' continua na lista");
@@ -2097,6 +2135,24 @@ test("ollama: embedding é detectado por capabilities e, sem elas, por nome/fam�
   assert(!ollamaMod.isEmbeddingModel({ name: "bonsai-2.5:27b", caps: ["completion", "tools"] }), "modelo de conversa");
   assert(!ollamaMod.isEmbeddingModel({ name: "qwen3-embedding:chat", caps: ["completion"] }), "com completion é conversa");
   assert(ollamaMod.isEmbeddingModel({ name: "nomic-embed-text", caps: [], family: "nomic-bert" }), "família 'bert' é embedding");
+  // Caso real da máquina: o Ollama novo publica "tools" e "thinking" JUNTO do
+  // "embedding" em qwen3-embedding — caps ambíguas, o nome decide.
+  assert(
+    ollamaMod.isEmbeddingModel({ name: "qwen3-embedding:0.6b", caps: ["tools", "thinking", "embedding"], family: "qwen3" }),
+    "caps ambíguas (tools + embedding) com 'embed' no nome continuam sendo embedding"
+  );
+});
+
+test("ollama: cache antigo com embedding:false é corrigido na leitura da família", () => {
+  const fams = ollamaMod.groupLocalModels([
+    { name: "qwen3-embedding:0.6b", base: "qwen3-embedding:0.6b", ctxTag: "", ctx: 32768, caps: ["tools", "thinking", "embedding"], tools: true, embedding: false, family: "qwen3" },
+    { name: "bonsai-2.5:27b", base: "bonsai-2.5:27b", ctxTag: "", ctx: 65536, caps: ["completion", "tools"], tools: true, embedding: false, family: "qwen35" },
+  ]);
+  eq(fams.length, 2, "duas famílias separadas");
+  const emb = fams.find((f) => f.key === "qwen3-embedding:0.6b");
+  const chat = fams.find((f) => f.key === "bonsai-2.5:27b");
+  assert(emb && emb.embedding, "a família de embedding é corrigida mesmo com o cache gravado antigo");
+  assert(chat && !chat.embedding, "o modelo de conversa continua conversa");
 });
 
 test("ollama: fetchOllama devolve null quando não há Ollama (nunca é erro)", async () => {

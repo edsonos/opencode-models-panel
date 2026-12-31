@@ -54,18 +54,24 @@ function localBaseName(name) {
 /**
  * Modelo de embedding (não é modelo de conversa)? A resposta do /api/show manda
  * (capabilities "embedding" sem "completion"); nome e família são o plano B para
- * versões antigas do Ollama, que não publicam capabilities.
+ * versões antigas do Ollama, que não publicam capabilities — e também quebram o
+ * empate quando as caps são ambíguas (o Ollama novo publica "tools" junto do
+ * "embedding" em qwen3-embedding: as duas aparecem e o nome decide).
  */
 function isEmbeddingModel(entry) {
   const caps = ((entry && entry.caps) || []).map((c) => String(c).toLowerCase());
   const hasEmbed = caps.includes("embedding");
   const hasChat = caps.includes("completion") || caps.includes("chat") || caps.includes("tools");
   if (hasEmbed && !hasChat) return true;
-  if (hasChat) return false;
   const name = String((entry && entry.name) || "").toLowerCase();
-  if (name.includes("embed")) return true;
   const fam = String((entry && entry.family) || "").toLowerCase();
-  return fam === "bert" || fam.endsWith("-bert") || fam.endsWith("-embed");
+  const byName = name.includes("embed") || fam === "bert" || fam.endsWith("-bert") || fam.endsWith("-embed");
+  // Caps ambíguas (embedding JUNTO com chat-caps): nome/família decidem.
+  if (hasEmbed && byName) return true;
+  // Chat-caps sozinhos nunca viram embedding — mesmo com "embed" no nome
+  // (ex.: variante ":chat" de um modelo de embedding).
+  if (hasChat) return false;
+  return byName;
 }
 
 /**
@@ -158,7 +164,10 @@ function groupLocalModels(models) {
       out.push(fam);
     }
     if (!fam.variants.some((v) => v.name === raw.name)) fam.variants.push(raw);
-    if (raw.embedding) fam.embedding = true;
+    // Recalcula na leitura: cache gravado por uma versão anterior (embedding:false
+    // quando o Ollama publicava "tools" junto do "embedding") é corrigido agora,
+    // sem esperar a próxima consulta ao Ollama.
+    if (raw.embedding || isEmbeddingModel({ name: raw.name, caps: raw.caps, family: raw.family })) fam.embedding = true;
   }
   for (const fam of out) {
     fam.variants.sort((a, b) => {

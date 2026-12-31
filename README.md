@@ -2,18 +2,18 @@
 
 **[English](README.md)** | [Português (Brasil)](README.pt-BR.md)
 
-**Current version: 1.10.0** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
+**Current version: 1.10.1** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
 
 A sidebar panel for **OpenCode Desktop** that lets you browse, compare and pick the AI models **you can actually use** — the ones in your own OpenCode connected catalog — enriched with public pricing, context window, capabilities and benchmark data.
 
 ![Models panel in English](docs/screenshots/en-list.png)
 
-![Version](https://img.shields.io/badge/version-1.10.0-8a5cf6)
+![Version](https://img.shields.io/badge/version-1.10.1-8a5cf6)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
-![Tests](https://img.shields.io/badge/tests-113%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-114%20passing-brightgreen)
 ![Contract](https://img.shields.io/badge/GUI%20contract-1.22%2B-8a5cf6)
 
 ## Why
@@ -48,7 +48,7 @@ And it answers those questions **only for models you can actually use**: the pan
 - **Details view** — price tiers, cache pricing, context/output with sources, capabilities, reasoning variants, raw benchmark rows and the exact name each source was matched against.
 - **Use this model** — with a confirmation dialog, switches the active session's composer to the chosen model (and reasoning variant).
 - **Bilingual UI** — English and Portuguese (Brazil), switchable in the header; number formatting follows the language too.
-- **Fast + offline-friendly** — a local cache opens instantly; sources refresh at most once a day (or on demand via **Update data**); if a source is down, the last good cache is kept and the panel warns you about data age. The **More details** link beside the date opens the **Data update** screen: the save time, each source's state (with dates) and the report of the last run — the per-source tags left the top of the panel for a leaner header (search across the full width; Profile, Sort, Cost scenario, Filters, Criteria and Provider with its tags on a single auto-wrapping row).
+- **Fast + offline-friendly** — a local cache opens instantly; sources refresh at most once a day (or on demand via **Update data**); if a source is down, the last good cache is kept and the panel warns you about data age. The **More details** link beside the date opens the **Data update** screen: the save time, each source's state (with dates) and the report of the last run — the per-source tags left the top of the panel for a leaner header (search across the full width; Profile, Sort, Cost scenario, Filters and Provider with its tags on a single auto-wrapping row; **Criteria** beside **More details**).
 - **Zero dependencies**, no telemetry, no scraping, no logins.
 
 ## Screenshots
@@ -140,7 +140,7 @@ Turn the plugin off in **Settings › Plugins**, or remove the entry from the `p
 ## Development
 
 ```bash
-node tests/run-tests.js   # 113 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, automatic free tier verification, tag-based provider filter, local Ollama models, UI render, i18n defaults)
+node tests/run-tests.js   # 114 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, automatic free tier verification, tag-based provider filter, local Ollama models, UI render, i18n defaults)
 node tests/smoke.js       # full review over your real local cache: all profiles × sorts × scenarios
 ```
 

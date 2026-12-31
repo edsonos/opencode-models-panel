@@ -457,21 +457,22 @@ function renderList(ui, env) {
 
   header.push(statusBlock(ui, env, data));
 
+  // Painel de Critérios abrem logo abaixo do botão, que mora na linha de cima.
+  if (state.ui.criteriaOpen) header.push(criteriaPanel(ui, env, data, evaluation, frontier, scenario, profile));
+
   // Busca: ocupa a linha inteira — os demais controles moram na linha de baixo,
   // junto de Perfil e Ordenar.
   header.push(
-    ui.row({ w: "full", align: "center", gap: 6 }, [
-      ui.box({ w: "full", minW: 200 }, [
-        ui.field({
-          editor: env.searchEditor,
-          placeholder: S.list.searchPlaceholder,
-          size: "small",
-          icon: "magnifying-glass",
-          clearable: true,
-          onSubmit: () => actions.rebuild(),
-        }),
-      ]),
-    ])
+    ui.field({
+      w: "full",
+      minW: 200,
+      editor: env.searchEditor,
+      placeholder: S.list.searchPlaceholder,
+      size: "small",
+      icon: "magnifying-glass",
+      clearable: true,
+      onSubmit: () => actions.rebuild(),
+    })
   );
 
   // Abas: esconde as zeradas (sem modelos na contagem), menos "Todos" — a base — e a aba
@@ -535,14 +536,6 @@ function renderList(ui, env) {
         pressed: !!state.ui.filtersOpen,
         onPress: () => actions.toggleUi("filtersOpen"),
       }),
-      ui.button({
-        text: S.list.criteria,
-        icon: "info",
-        size: "small",
-        variant: state.ui.criteriaOpen ? "contrast" : "ghost",
-        pressed: !!state.ui.criteriaOpen,
-        onPress: () => actions.toggleUi("criteriaOpen"),
-      }),
       // Provedor: dropdown que adiciona TAGS visuais ao lado (uma por seleção).
       ui.row({ key: "prov-group", align: "center", gap: 6, wrap: true }, [
         ui.row({ align: "center", gap: 4 }, [
@@ -561,9 +554,9 @@ function renderList(ui, env) {
     ])
   );
 
-  // Painéis dos filtros e dos critérios abrem logo abaixo dos botões que os abrem.
+  // O painel de Filtros abre logo abaixo da linha de baixo, onde fica o botão
+  // (o de Critérios abre na linha de cima, junto do seu botão).
   if (state.ui.filtersOpen) header.push(filtersPanel(ui, env, data));
-  if (state.ui.criteriaOpen) header.push(criteriaPanel(ui, env, data, evaluation, frontier, scenario, profile));
 
   const headerBox = ui.col({ w: "full", px: 12, pt: 10, pb: 8, gap: 7, border: "border-weak", borderWidth: 0 }, header);
 
@@ -918,12 +911,21 @@ function statusBlock(ui, env, data) {
     children.push(ui.text(fill(S.status.updating, { detail: state.progress ? state.progress.label + (state.progress.detail ? " — " + state.progress.detail : "") : "" }), { size: 11, color: "text-interactive" }));
     children.push(ui.progressBar({ value: state.progress ? state.progress.step : 0, max: state.progress ? state.progress.total : 5, height: 3, tone: "accent" }));
   } else {
-    // A linha da data + o link para a tela "Atualização de dados": as tags por
-    // fonte moram lá (esta linha só diz quando os dados foram gravados).
+    // A linha da data + os botões de ação: as tags por fonte moram na tela
+    // "Atualização de dados" (link "Mais detalhes"); Critérios fica ao lado.
     children.push(
       ui.row({ key: "upd-line", align: "center", gap: 6, wrap: true }, [
         ui.text(fill(S.status.updated, { date: fmt.fmtDateTime(saved), age: ageOf(saved, env.now(), S) }), { size: 11, color: "text-weak" }),
         ui.button({ key: "more-details", text: S.status.moreDetails, size: "small", variant: "ghost", onPress: () => env.actions.openUpdate() }),
+        ui.button({
+          key: "criteria-btn",
+          text: S.list.criteria,
+          icon: "info",
+          size: "small",
+          variant: state.ui.criteriaOpen ? "contrast" : "ghost",
+          pressed: !!state.ui.criteriaOpen,
+          onPress: () => env.actions.toggleUi("criteriaOpen"),
+        }),
       ])
     );
   }
