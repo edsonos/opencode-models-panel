@@ -936,6 +936,21 @@ function freePendingSummary(pending, S) {
   return parts.join(", ");
 }
 
+/** Motivo legível das pendências (ex.: "sem resposta do provedor (1/3 tentativas)"). */
+function freePendingWhy(pending, S) {
+  const seen = new Set();
+  const bits = [];
+  for (const p of pending || []) {
+    if (!p || !p.reason) continue;
+    const key = p.reason + "|" + (p.tries || 0);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const why = (S.status.freeReason && S.status.freeReason[p.reason]) || p.why || p.reason;
+    bits.push(p.tries ? fill(S.status.freeWhyTry, { why: why, n: p.tries }) : why);
+  }
+  return bits.length ? fill(S.status.freeWhy, { why: bits.join("; ") }) : "";
+}
+
 /** Tags de estado de cada fonte (catálogo, AA, LMArena, models.dev, OpenRouter,
  *  Ollama) com a data dos dados. Vivem na tela "Atualização de dados". */
 function sourceChips(ui, S, data) {
@@ -992,7 +1007,9 @@ function statusBlock(ui, env, data) {
   // Free tier: pendência de divergência (lista externa ≠ regra vigente) e/ou falta de chave.
   const fv = data.freeVerify;
   if (fv) {
-    if (fv.pending.length) warn.push(fill(S.status.warnFree, { list: freePendingSummary(fv.pending, S) }));
+    if (fv.pending.length) {
+      warn.push(fill(S.status.warnFree, { list: freePendingSummary(fv.pending, S), why: freePendingWhy(fv.pending, S) }));
+    }
     if (fv.noKey) warn.push(S.status.warnFreeNoKey);
     if (fv.pending.some((p) => p && p.reason === "auth")) warn.push(S.status.warnFreeAuth);
   }
@@ -2230,13 +2247,7 @@ function renderHelp(ui, env) {
 
   // 3) Automático x manual
   const man = H.sections.manual;
-  children.push(
-    helpSection(ui, env, "manual", man.title, [
-      para(ui, "m1", man.lines[0]),
-      para(ui, "m2", man.lines[1]),
-      para(ui, "m3", man.lines[2]),
-    ])
-  );
+  children.push(helpSection(ui, env, "manual", man.title, man.lines.map((l, i) => para(ui, "m" + (i + 1), l))));
 
   // 4) Fórmula
   const formula = H.sections.formula;

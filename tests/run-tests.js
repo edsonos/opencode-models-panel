@@ -2442,6 +2442,8 @@ test("interface: ajuda cita o Ollama (parágrafo + fonte) e o relatório diz 'SE
   }
 });
 
+
+
 // ---------------------------------------------------------------------------
 // 6i. Fallback de ranking para modelos locais (mapa manual local-fallback.json)
 // ---------------------------------------------------------------------------
@@ -3509,6 +3511,83 @@ async function runTestsAsync() {
     const opts4 = fvRun({}, { cache: fvCatalog(null, r1.state), force: true, now: () => FV_NOW + 1000 });
     await freeverify.run(opts4);
     eq(opts4.http.calls.sources, 2, "force roda na hora");
+  });
+
+  await testAsync("free tier auto: escopo é o catálogo utilizável — id fora do catálogo ou desabilitado nunca é sondado", async () => {
+    const externo = "nvidia/riva-external-only";
+    const desab = "nvidia/riva-disabled";
+    // As fontes discordam sobre dois ids, mas nenhum está selecionável no catálogo.
+    const plan = {
+      ids: { google: FV_G_BASE, nvidia: FV_N_BASE.concat(externo, desab) },
+      afacIds: { google: FV_G_BASE, nvidia: FV_N_BASE },
+    };
+    const cache = fvCatalog();
+    cache.catalog.models.push(sources.trimCatalogModel(rawModel("nvidia", desab, "Desabilitado", FV_PAID, {}, { enabled: false })));
+    const opts = fvRun(plan, { cache: cache });
+    const r = await freeverify.run(opts);
+    eq(opts.http.calls.probes, [], "sem sondas: nenhum candidato está no catálogo utilizável");
+    eq(r.state.pending.length, 0, "sem pendência por id citado só em lista externa");
+    eq(r.state.counts.checked, 0);
+    eq(r.state.overrides.nvidia.removeFree, [], "nada é excluído das regras por ausência no catálogo");
+    // (b) o mesmo id presente e habilitado no catálogo passa a ser candidato normal
+    const cache2 = fvCatalog(null, null, [externo]);
+    const opts2 = fvRun(plan, { cache: cache2 });
+    const r2 = await freeverify.run(opts2);
+    eq(opts2.http.calls.probes, ["nvidia:list", "nvidia:" + externo], "no catálogo: sonda normalmente");
+    eq(r2.state.pending.length, 0);
+  });
+
+  await testAsync("free tier auto: 3 inconclusivos viram presunção sem ajuste; contador persiste entre aberturas", async () => {
+    const neon = "gemini-4-neon";
+    const plan = { ids: { google: FV_G_BASE.concat(neon), nvidia: FV_N_BASE }, afacIds: { google: FV_G_BASE, nvidia: FV_N_BASE }, google: { [neon]: 429 } };
+    const base = fvCatalog([neon]);
+    // 1ª conferência: pendente com motivo legível e tentativa 1/3
+    const opts1 = fvRun(plan, { cache: base });
+    const r1 = await freeverify.run(opts1);
+    eq(opts1.http.calls.probes, ["google:" + neon]);
+    eq(r1.state.pending.length, 1);
+    eq(r1.state.pending[0].reason, "rate-limit");
+    eq(r1.state.pending[0].tries, 1);
+    assert(r1.report[0].detail.includes(i18n.PT.refresh.fv.reason["rate-limit"]), "o relatório diz o motivo do inconclusivo");
+    const txt1 = renderTexts("lista", fvView(Object.assign({}, base, { freeVerify: r1.state })));
+    assert(txt1.some((t) => t.includes(i18n.PT.status.freeReason["rate-limit"])), "o aviso mostra o motivo na interface");
+    // simula gravar cache.json e reabrir o painel (desserialização entre sessões)
+    const saved1 = JSON.parse(JSON.stringify(Object.assign({}, base, { freeVerify: r1.state })));
+    eq(saved1.freeVerify.attempts["google|" + neon].count, 1, "contador gravado no cache");
+
+    // 2ª conferência: contador sobe para 2, ainda pendente
+    const opts2 = fvRun(plan, { cache: saved1, now: () => FV_NOW + 3600 * 1000 });
+    const r2 = await freeverify.run(opts2);
+    eq(opts2.http.calls.probes, ["google:" + neon], "2ª tentativa sonda de novo");
+    eq(r2.state.pending.length, 1);
+    eq(r2.state.pending[0].tries, 2);
+    const saved2 = JSON.parse(JSON.stringify(Object.assign({}, base, { freeVerify: r2.state })));
+    eq(saved2.freeVerify.attempts["google|" + neon].count, 2, "contador persiste após a 2ª abertura");
+
+    // 3ª conferência: presume gratuito, sem ajuste local e sem pendência
+    const opts3 = fvRun(plan, { cache: saved2, now: () => FV_NOW + 2 * 3600 * 1000 });
+    const r3 = await freeverify.run(opts3);
+    eq(opts3.http.calls.probes, ["google:" + neon], "3ª e última tentativa");
+    eq(r3.state.pending.length, 0, "aviso e bolinha somem");
+    eq(r3.state.overrides.google.addFree, [], "presunção NUNCA vira ajuste local");
+    eq(r3.state.overrides.google.removeFree, [], "modelo NÃO é excluído (pode ser relevante para quem usa)");
+    assert(r3.state.warnings.some((w) => w.code === "assumed-free" && w.reason === "rate-limit"), "presunção fica rotulada com o motivo");
+    assert(r3.report[0].detail.includes(i18n.PT.refresh.fv.reason["rate-limit"]), "relatório explica a presunção");
+    const view3 = fvView(Object.assign({}, base, { freeVerify: r3.state }));
+    eq(view3.freeVerify.pending.length, 0, "sem aviso e sem bolinha na visão");
+    eq(view3.byKey.get("google/" + neon).className, "paid", "a regra atual é mantida, sem excluir nem forçar gratuito");
+
+    // 4ª conferência: não sonda nem reclama enquanto a situação não mudar
+    const saved3 = JSON.parse(JSON.stringify(Object.assign({}, base, { freeVerify: r3.state })));
+    const opts4 = fvRun(plan, { cache: saved3, now: () => FV_NOW + 3 * 3600 * 1000 });
+    const r4 = await freeverify.run(opts4);
+    eq(opts4.http.calls.probes, [], "presumido não volta a ser sondado sem mudança");
+    eq(r4.state.pending.length, 0);
+    // se as fontes passam a concordar (situação mudou), volta a sondar
+    const plan5 = Object.assign({}, plan, { afacIds: plan.ids });
+    const opts5 = fvRun(plan5, { cache: saved3, now: () => FV_NOW + 4 * 3600 * 1000 });
+    const r5 = await freeverify.run(opts5);
+    eq(opts5.http.calls.probes, ["google:" + neon], "mudança nas fontes reabre a sonda");
   });
 }
 

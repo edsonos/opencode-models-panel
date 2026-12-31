@@ -8,12 +8,17 @@
 // Fluxo (roda DENTRO da atualização normal, em paralelo, e guarda cache de 24 h):
 //   1. baixa as duas fontes em paralelo, com timeout curto;
 //   2. compara as listas com a regra VIGENTE (freeConfig.js + ajustes locais já salvos);
-//   3. só os modelos que ENTRARAM, ficaram DIVERGENTES ou SAÍRAM viram candidatos —
-//      os iguais nunca são testados de novo. "Saiu" SÓ VALE se a fonte listava o
-//      modelo na conferência ANTERIOR (as listas são curadas, subconjuntos do free
-//      tier: mera ausência não é evidência de saída), e um candidato já confirmado
+//   3. só os modelos do CATÁLOGO UTILIZÁVEL (selecionáveis no OpenCode da pessoa)
+//      que ENTRARAM, ficaram DIVERGENTES ou SAÍRAM viram candidatos — os iguais
+//      nunca são testados de novo e um id citado só por lista externa, fora do
+//      catálogo, é ignorado. "Saiu" SÓ VALE se a fonte listava o modelo na
+//      conferência ANTERIOR (as listas são curadas, subconjuntos do free tier:
+//      mera ausência não é evidência de saída), e um candidato já confirmado
 //      uma vez por sonda não volta a ser sondado nem gera pendência enquanto a
 //      situação não mudar (mapa "resolved" no cache);
+//      inconclusivo repetido 3 conferências seguidas (reason "net"/"http"/"auth",
+//      ex.: 504 ou travamento da NIM) vira PRESUNÇÃO rotulada em "resolved", sem
+//      ajuste local, para não virar aviso eterno (contador em "attempts" no cache);
 //   4. confirmação pela chave do usuário (GOOGLE_AI_STUDIO_API_KEY / NVIDIA_API_KEY):
 //      Google = uma chamada mínima de 1 token por candidato (200/503 = gratuito,
 //      404/410 = fora do ar, 429 = inconclusivo); NVIDIA = duas etapas, só para os
@@ -49,6 +54,16 @@ const PROVIDER_IDS = ["google", "nvidia"];
 const SOURCE_TIMEOUT = 15; // segundos por fonte
 const PROBE_TIMEOUT = 12; // segundos por sonda
 const PROBE_CONCURRENCY = 2; // sondas simultâneas no máximo
+const MAX_INCONCLUSIVE = 3; // tentativas inconclusivas antes de presumir gratuito (sem ajuste)
+
+const REASON_TEXT = {
+  "no-key": "sem chave",
+  "rate-limit": "limite de requisições (429)",
+  auth: "chave recusada",
+  net: "sem resposta do provedor",
+  http: "erro HTTP do provedor",
+  unknown: "resultado inconclusivo",
+};
 
 // --------------------------------------------------------------------------- parsers
 
@@ -217,17 +232,21 @@ function sourceSetsFrom(results) {
   return out;
 }
 
-/** Ids do catálogo conectado por provedor; null quando não há catálogo para cruzar. */
+/**
+ * Ids do catálogo UTILIZÁVEL (selecionáveis no OpenCode da pessoa) por provedor;
+ * null quando não há catálogo para cruzar. Ids citados apenas por listas externas
+ * e modelos desabilitados não viram candidato.
+ */
 function catalogIdsFrom(cache) {
   const models = cache && cache.catalog && Array.isArray(cache.catalog.models) ? cache.catalog.models : null;
   if (!models) return null;
   const out = {};
   for (const p of PROVIDER_IDS) out[p] = new Set();
   for (const m of models) {
-    if (!m) continue;
+    if (!m || m.enabled === false) continue;
     const prov = String(m.providerID || "").toLowerCase();
     if (!out[prov]) continue;
-    const id = String(m.id || "");
+    const id = String(m.id || m.modelID || m.name || "");
     if (id) out[prov].add(id);
   }
   return out;
@@ -236,6 +255,12 @@ function catalogIdsFrom(cache) {
 /** Chave do mapa de candidatos já confirmados por sonda. */
 function resolvedKey(provider, id) {
   return provider + "|" + id;
+}
+
+/** Motivo legível de uma pendência/intervalo, para o relatório (idioma do painel). */
+function reasonText(reason, map) {
+  const dict = map && typeof map === "object" ? map : REASON_TEXT;
+  return dict[reason] || dict.unknown || REASON_TEXT.unknown;
 }
 
 /**
@@ -269,7 +294,9 @@ function prevListedFrom(prev) {
  *   • "left" ("saiu") só vale se a fonte listava o modelo na conferência
  *     ANTERIOR — ausência de lista curada não é evidência de saída;
  *   • candidato já confirmado antes por sonda (mesma situação: tipo + regra
- *     vigente) não entra de novo: não gera sonda nem pendência.
+ *     vigente) não entra de novo: não gera sonda nem pendência;
+ *   • candidato presumido após MAX_INCONCLUSIVE tentativas seguidas também
+ *     sai do delta enquanto a situação (kind + regra) não mudar.
  */
 function diffCandidates(opts) {
   const sets = opts.sets;
@@ -297,7 +324,9 @@ function diffCandidates(opts) {
       else if (status === "not" && ruleFree && prevListed[prov].has(id)) kind = "left";
       if (!kind) continue; // fontes e regra concordam: não é candidato, não é sonda
       const r = resolved[resolvedKey(prov, id)];
-      if (r && r.kind === kind && r.ruleFree === ruleFree) continue; // já confirmado: nada a fazer
+      // Confirmado ou presumido (api "inconclusive" = ainda dentro das 3 tentativas)
+      // não reentra enquanto a situação não mudar.
+      if (r && r.kind === kind && r.ruleFree === ruleFree && r.api !== "inconclusive") continue;
       out.push({ provider: prov, id: id, kind: kind, ruleFree: ruleFree });
     }
   }
@@ -552,6 +581,7 @@ function blankState() {
     pending: [],
     warnings: [],
     resolved: {},
+    attempts: {},
     noKey: false,
     counts: { checked: 0, changed: 0, probed: 0 },
     checkedAt: null,
@@ -569,6 +599,7 @@ function normalizeState(fv) {
     pending: Array.isArray(fv.pending) ? fv.pending : [],
     warnings: Array.isArray(fv.warnings) ? fv.warnings : [],
     resolved: fv.resolved && typeof fv.resolved === "object" && !Array.isArray(fv.resolved) ? fv.resolved : {},
+    attempts: fv.attempts && typeof fv.attempts === "object" && !Array.isArray(fv.attempts) ? fv.attempts : {},
     noKey: !!fv.noKey,
     counts: fv.counts && typeof fv.counts === "object" ? fv.counts : blank.counts,
     checkedAt: fv.checkedAt || null,
@@ -635,6 +666,7 @@ async function run(opts) {
       state.pending = prev.pending;
       state.warnings = prev.warnings;
       state.resolved = prev.resolved;
+      state.attempts = prev.attempts;
       state.noKey = prev.noKey;
       state.counts = prev.counts;
       state.checkedAt = prev.checkedAt;
@@ -648,6 +680,7 @@ async function run(opts) {
   const catalogIds = catalogIdsFrom(opts.cache);
   const prevListed = prevListedFrom(prev);
   const resolved = prev ? Object.assign({}, prev.resolved) : {};
+  const attempts = prev ? Object.assign({}, prev.attempts) : {};
   const warnings = [];
   for (const def of SOURCE_DEFS) {
     if (!results[def.id].ok) warnings.push({ code: "source-down", src: def.id });
@@ -686,12 +719,16 @@ async function run(opts) {
   if (withKey.some((c) => c.provider === "nvidia")) nvList = await nvidiaModelList(opts.http, keyFor.nvidia);
   const probeResults = await runPool(withKey, PROBE_CONCURRENCY, (c) => probeOne(opts.http, c.provider, c.id, keyFor[c.provider], c.provider === "nvidia" ? nvList : null));
 
+  const RTEXT = (S.fv && S.fv.reason) || null;
   const pending = [];
   const decisions = [];
-  let assumedCount = 0;
+  let assumedSoft = 0;
+  let assumedInconclusive = 0;
+  let lastInconclusiveReason = null;
+  let unresolvedReason = null; // motivo legível para o relatório da pendência
   const seenNoKey = new Set();
   for (const cand of noKeyCands) {
-    pending.push({ provider: cand.provider, id: cand.id, kind: cand.kind, reason: "no-key" });
+    pending.push({ provider: cand.provider, id: cand.id, kind: cand.kind, reason: "no-key", why: reasonText("no-key", RTEXT) });
     if (!seenNoKey.has(cand.provider)) {
       seenNoKey.add(cand.provider);
       warnings.push({ code: "no-key", provider: cand.provider });
@@ -701,16 +738,35 @@ async function run(opts) {
     const cand = withKey[i];
     const d = decide(cand, probeResults[i]);
     const rk = resolvedKey(cand.provider, cand.id);
+    const why = reasonText(d.reason, RTEXT);
     if (d.action === "pending") {
-      pending.push({ provider: cand.provider, id: cand.id, kind: cand.kind, reason: d.reason });
-      delete resolved[rk]; // inconclusivo: pode tentar de novo na próxima conferência
+      const prevAttempt = attempts[rk];
+      const same = prevAttempt && prevAttempt.kind === cand.kind && prevAttempt.ruleFree === cand.ruleFree;
+      const count = (same ? prevAttempt.count : 0) + 1;
+      attempts[rk] = { kind: cand.kind, ruleFree: cand.ruleFree, count: count, reason: d.reason, at: now() };
+      if (count >= MAX_INCONCLUSIVE) {
+        // 3 conferências sem resposta conclusiva: presume gratuito SEM criar ajuste
+        // local e SEM excluir o modelo (pode ser relevante para quem usa tradução).
+        // A situação fica registrada em "resolved" como presunção rotulada; se o
+        // caderno de fontes ou a regra mudar, o modelo volta a ser sondado.
+        resolved[rk] = { kind: cand.kind, ruleFree: cand.ruleFree, api: "assumed-inconclusive", reason: d.reason, at: now() };
+        delete attempts[rk];
+        warnings.push({ code: "assumed-free", provider: cand.provider, id: cand.id, reason: d.reason });
+        assumedInconclusive++;
+        lastInconclusiveReason = why;
+      } else {
+        pending.push({ provider: cand.provider, id: cand.id, kind: cand.kind, reason: d.reason, why: why, tries: count });
+        resolved[rk] = { kind: cand.kind, ruleFree: cand.ruleFree, api: "inconclusive", reason: d.reason, at: now() };
+        if (!unresolvedReason) unresolvedReason = why;
+      }
     } else {
+      delete attempts[rk]; // conferência conclusiva zera a contagem de tentativas
       if (d.warning) warnings.push(Object.assign({ kind: cand.kind }, d.warning));
       if (d.action === "keep") {
         // Sonda confirmou que a regra atual está certa: guarda para não repetir a
         // sonda (nem virar pendência) enquanto a situação não mudar.
         resolved[rk] = { kind: cand.kind, ruleFree: cand.ruleFree, api: probeResults[i].api, at: now() };
-        if (d.soft) assumedCount++;
+        if (d.soft) assumedSoft++;
       } else {
         decisions.push({ cand: cand, d: d });
         delete resolved[rk]; // virou ajuste local: a situação agora é outra
@@ -748,6 +804,7 @@ async function run(opts) {
   state.pending = pending;
   state.warnings = warnings;
   state.resolved = resolved;
+  state.attempts = attempts;
   state.noKey = noKeyCands.length > 0;
   state.counts = { checked: candidates.length, changed: decisions.length, probed: withKey.length };
   state.checkedAt = now();
@@ -756,8 +813,13 @@ async function run(opts) {
   const fv = S.fv || {};
   const parts = [];
   if (decisions.length) parts.push(fill(fv.changed || "", { n: decisions.length }));
-  if (pending.length) parts.push(fill(fv.pending || "", { n: pending.length }));
-  if (assumedCount) parts.push(fill(fv.assumed || "", { n: assumedCount }));
+  if (pending.length) {
+    parts.push(fill(fv.pending || "", { n: pending.length }) + (unresolvedReason ? " (" + unresolvedReason + ")" : ""));
+  }
+  if (assumedSoft) parts.push(fill(fv.assumed || "", { n: assumedSoft }));
+  if (assumedInconclusive) {
+    parts.push(fill(fv.assumedInconclusive || fv.assumed || "", { n: assumedInconclusive, tries: MAX_INCONCLUSIVE, why: lastInconclusiveReason || "" }));
+  }
   let detail = parts.join(" · ");
   if (!detail) detail = !catalogIds ? fv.noCatalog || "" : candidates.length ? fill(fv.ok || "", { n: candidates.length }) : fv.okPlain || "";
   let status = "ok";
@@ -791,5 +853,6 @@ module.exports = {
   isDue,
   viewState,
   normalizeState,
+  reasonText,
   run,
 };
