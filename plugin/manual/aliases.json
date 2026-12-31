@@ -81,6 +81,12 @@
       "lm": "qwen3 8 max",
       "confidence": "media",
       "note": "Versão 0902 do Qwen3.8 Max; as bases agrupam 'Qwen3.8 Max' e 'Qwen3.8 Max (0902)' sob a mesma chave e o painel mostra a variante de maior destaque."
+    },
+    "muse glimmer 30b": {
+      "aa": "muse glimmer 1 5",
+      "lm": "muse glimmer 1 5",
+      "confidence": "alta",
+      "note": "'Muse Glimmer 30B' do OpenRouter é o mesmo modelo de 'Muse Glimmer 1.5'; as bases (AA: 'Muse Glimmer 1.5 (Xhigh)'; LMArena: 'Muse Glimmer 1.5 (xhigh)') listam sem o sufixo de tamanho."
     }
   }
 }

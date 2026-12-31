@@ -31,17 +31,6 @@ function providerLabel(providerId) {
   return PROVIDER_LABELS[providerId] || providerId;
 }
 
-/**
- * Aviso específico de um modelo gratuito por regra de free tier (em vez do genérico).
- * Google AI Studio e NVIDIA têm condições próprias (limites por projeto / rate limit de trial).
- */
-function freeTierNote(providerId, S) {
-  const w = (S && S.w) || PT.w;
-  if (providerId === "google") return w.freeTierGoogle || w.freeNote;
-  if (providerId === "nvidia") return w.freeTierNvidia || w.freeNote;
-  return w.freeNote;
-}
-
 function anyQuality(dims) {
   return !!(dims && (dims.general != null || dims.writing != null || dims.coding != null || dims.agentic != null || dims.documents != null));
 }
@@ -118,6 +107,38 @@ function localCandidates(base, aliasEntries) {
   return out;
 }
 
+/**
+ * Tenta o mapa de fallback manual para modelos locais.
+ * Retorna { baseModelKey, confidence, note } se houver entrada no mapa, senão null.
+ * A chave do mapa é o nome normalizado do modelo LOCAL (ex.: "bonsai 2 5 27b").
+ */
+function localFallbackEntry(base, fallbackEntries) {
+  if (!fallbackEntries) return null;
+  const norm = normText(base);
+  return fallbackEntries[norm] || null;
+}
+
+/**
+ * Candidatos com fallback: primeiro tenta os candidatos normais (exato, alias manual, sem tamanho).
+ * Se nenhum casar, tenta o mapa manual de fallback. Se o mapa tiver entrada, gera candidatos
+ * para o modelo-base declarado no mapa (ex.: "Qwen3.8-27B").
+ * Retorna { candidates, fallback: { baseModelKey, confidence, note } | null }.
+ */
+function localCandidatesWithFallback(base, aliasEntries, fallbackEntries) {
+  const normal = localCandidates(base, aliasEntries);
+  // Check if any normal candidate would actually match (we don't know here, but the caller
+  // will try them first). The fallback is only used if normal candidates fail to match.
+  const fallback = localFallbackEntry(base, fallbackEntries);
+  if (!fallback) return { candidates: normal, fallback: null };
+  // Build candidates for the fallback base model
+  const fallbackCandidates = buildCandidates({ name: fallback.base, id: fallback.base }, null, aliasEntries);
+  // Combine: normal first, then fallback candidates (marked)
+  const combined = normal.concat(
+    fallbackCandidates.map((c) => ({ ...c, via: "fallback: " + c.via, fallbackBase: fallback.base }))
+  );
+  return { candidates: combined, fallback };
+}
+
 /** Bench vazio para famílias de embedding (não são modelo de conversa). */
 function emptyLocalBench() {
   return {
@@ -146,7 +167,7 @@ function buildLocalView(cache, opts) {
   if (!Array.isArray(raw.models)) return out;
   out.count = raw.models.length;
   for (const fam of groupLocalModels(raw.models)) {
-    const m = localFamilyModel(fam, opts.benchFor, opts.S, opts.aliasEntries);
+    const m = localFamilyModel(fam, opts.benchFor, opts.S, opts.aliasEntries, opts.fallbackEntries);
     if (fam.embedding) out.embeddings.push(m);
     else out.chat.push(m);
   }
@@ -157,7 +178,7 @@ function buildLocalView(cache, opts) {
  *  reaproveitar avaliação, selos e encaixe de cenário). `benchFor` casa os
  *  benchmarks; velocidade/TTFT ficam de FORA de propósito: a AA mede no hardware
  *  dos provedores, não na máquina do usuário. */
-function localFamilyModel(fam, benchFor, S, aliasEntries) {
+function localFamilyModel(fam, benchFor, S, aliasEntries, fallbackEntries) {
   const base = String(fam.base || "");
   const key = "ollama/" + normText(base);
   const variants = fam.variants.map((v) => ({
@@ -172,9 +193,11 @@ function localFamilyModel(fam, benchFor, S, aliasEntries) {
   }));
   const primary = variants[0];
   const withCtx = variants.find((v) => v.ctx != null);
-  const bench = fam.embedding ? emptyLocalBench() : benchFor(localCandidates(base, aliasEntries));
+  // benchFor agora recebe o nome-base e retorna objeto com fallbackInfo
+  const benchResult = fam.embedding ? emptyLocalBench() : benchFor(base);
+  const bench = benchResult;
   const badges = [{ text: S.card.localBadge, variant: "accent" }];
-  badges.push(fam.embedding ? { text: S.card.embeddingBadge, variant: "warning" } : { text: S.classify.free, variant: "success" });
+  if (fam.embedding) badges.push({ text: S.card.embeddingBadge, variant: "warning" });
   return {
     key: key,
     familyKey: key,
@@ -189,9 +212,10 @@ function localFamilyModel(fam, benchFor, S, aliasEntries) {
     tab: "locais",
     router: false,
     freeByRule: false,
-    badgeText: fam.embedding ? S.card.embeddingBadge : S.classify.free,
+    badgeText: fam.embedding ? S.card.embeddingBadge : S.card.localBadge,
     badges: badges,
     connected: true,
+    offers: [], // preenchido em renderList quando o local entra na aba "Todos"
     capabilities: {
       tools: variants.some((v) => v.tools),
       vision: false,
@@ -217,10 +241,13 @@ function localFamilyModel(fam, benchFor, S, aliasEntries) {
     dims: bench.dims,
     bench: bench,
     warnings: fam.embedding ? [S.local.privacy, S.local.embeddingNote] : [S.local.privacy],
+    // Fallback info for UI rendering
+    fallbackUsed: bench.fallbackUsed || false,
+    fallbackInfo: bench.fallbackInfo || null,
   };
 }
 
-/** Constrói a visão completa. `manual` = { aliases, planConfig, freeConfig, lmSnapshot }. */
+/** Constrói a visão completa. `manual` = { aliases, planConfig, freeConfig, lmSnapshot, localFallback }. */
 function buildViewModel(opts) {
   const cache = opts.cache || {};
   const manual = opts.manual || {};
@@ -252,12 +279,16 @@ function buildViewModel(opts) {
   const isFreeByRule = buildFreeMatcher(freeCfg);
   const unavailableIds = buildUnavailableSet(freeCfg);
   const aliasEntries = (manual.aliases && manual.aliases.entries) || {};
+  const fallbackEntries = (manual.localFallback && manual.localFallback.entries) || {};
 
   const models = [];
   const list = catalog ? catalog.models : [];
 
   for (const raw of list) {
     if (!raw) continue;
+    // Só entra na lista o modelo realmente conectado/habilitado no OpenCode.
+    // Assim a tag "CONECTADO" é desnecessária: aparecer na lista já significa estar conectado.
+    if (raw.enabled === false) continue;
     const providerId = String(raw.providerID || "");
     const id = String(raw.id || raw.modelID || raw.name || "");
     const key = providerId + "/" + id;
@@ -398,13 +429,9 @@ function buildViewModel(opts) {
       heuristic: true,
     };
 
-    // ---- avisos ----
+    // ---- avisos (só o que não é redundante com o quadro de valor / badges) ----
     const warnings = [];
-    if (cls.className === "free") warnings.push(cls.freeByRule ? freeTierNote(providerId, S) : S.w.freeNote);
     if (unavailableIds.has(String(providerId).toLowerCase() + "/" + String(id).toLowerCase())) warnings.push(S.w.unavailable);
-    if (cls.className === "paid" && router) warnings.push(S.w.routerNote);
-    if (cls.className === "plan") warnings.push(S.w.planNote);
-    if (!tiers.length && cls.className === "paid" && !router) warnings.push(S.w.noPrice);
     if (catCtx != null && orCtx != null && catCtx !== orCtx) {
       warnings.push(fill(S.w.ctxDiff, { a: catCtx, b: orCtx }));
     }
@@ -474,11 +501,17 @@ function buildViewModel(opts) {
 
   // ---- benchmarks de modelos LOCAIS: mesmo casamento do catálogo (chaves exatas),
   // ---- sem velocidade/TTFT (a AA mede no hardware dos provedores, não na sua GPU).
-  const benchFor = (candidates) => {
+  // ---- Com fallback manual: se não casar exato, tenta o mapa local-fallback.json.
+  const benchForLocal = (baseName) => {
+    const { candidates, fallback } = localCandidatesWithFallback(baseName, aliasEntries, fallbackEntries);
     const p = {};
     let lm = null;
     let aa = null;
-    const lmHit = matchLm(lmStore, candidates);
+    let matchedVia = null;
+    let matchedFallback = null;
+
+    // Try normal candidates first
+    const lmHit = matchLm(lmStore, candidates.filter((c) => !c.fallbackBase));
     if (lmHit) {
       const hits = {};
       for (const spec of LM_CATEGORIES) {
@@ -500,6 +533,7 @@ function buildViewModel(opts) {
         };
       }
       lm = { hits: hits, via: lmHit.via };
+      matchedVia = lmHit.via;
       if (hits.overall) p.lmOverall = hits.overall.percentile;
       if (hits.writing) p.lmWriting = hits.writing.percentile;
       if (hits.coding) p.lmCoding = hits.coding.percentile;
@@ -507,7 +541,8 @@ function buildViewModel(opts) {
       if (hits.agent) p.lmAgent = hits.agent.percentile;
       if (hits.document) p.lmDocument = hits.document.percentile;
     }
-    const aaHit = matchAa(aaIndex, candidates);
+
+    const aaHit = matchAa(aaIndex, candidates.filter((c) => !c.fallbackBase));
     if (aaHit) {
       const r = aaHit.row;
       aa = {
@@ -521,13 +556,98 @@ function buildViewModel(opts) {
         variantCount: aaHit.variantCount,
         releaseDate: r.releaseDate,
       };
+      if (!matchedVia) matchedVia = aaHit.via;
       if (r.intelligence != null) p.aaIntelligence = percentileOf(r.intelligence, aaDist.intelligence);
       if (r.coding != null) p.aaCoding = percentileOf(r.coding, aaDist.coding);
       if (r.agentic != null) p.aaAgentic = percentileOf(r.agentic, aaDist.agentic);
     }
+
+    // If no match with normal candidates AND we have a fallback entry, try fallback candidates
+    // `usedFallback` só vira true se o modelo-base do mapa REALMENTE casar com uma fonte.
+    let usedFallback = false;
+    if ((!lm && !aa) && fallback) {
+      const fallbackCandidates = candidates.filter((c) => c.fallbackBase);
+      const lmHitFb = matchLm(lmStore, fallbackCandidates);
+      if (lmHitFb) {
+        const hits = {};
+        for (const spec of LM_CATEGORIES) {
+          const h = lmHitFb.hits[spec.id];
+          if (!h) continue;
+          const catStore = lmStore.categories[spec.id];
+          const pct = h.row.rank != null ? percentileFromRank(h.row.rank, catStore.count) : percentileOf(h.row.value, catStore.values);
+          hits[spec.id] = {
+            value: h.row.value,
+            rank: h.row.rank,
+            n: h.row.n,
+            percentile: pct,
+            name: h.row.name,
+            via: h.via,  // already has "fallback: " prefix from localCandidatesWithFallback
+            date: catStore.date,
+            metric: catStore.metric,
+            label: spec.label,
+            evidence: Object.assign(evidence.fromSample(h.row.n, catStore.date, now), { metric: catStore.metric }),
+          };
+        }
+        lm = { hits: hits, via: lmHitFb.via };  // already has "fallback: " prefix
+        matchedVia = lmHitFb.via;
+        matchedFallback = fallback;
+        if (hits.overall) p.lmOverall = hits.overall.percentile;
+        if (hits.writing) p.lmWriting = hits.writing.percentile;
+        if (hits.coding) p.lmCoding = hits.coding.percentile;
+        if (hits.webdev) p.lmWebdev = hits.webdev.percentile;
+        if (hits.agent) p.lmAgent = hits.agent.percentile;
+        if (hits.document) p.lmDocument = hits.document.percentile;
+      }
+      const aaHitFb = matchAa(aaIndex, fallbackCandidates);
+      if (aaHitFb) {
+        const r = aaHitFb.row;
+        aa = {
+          name: r.name,
+          creator: r.creator,
+          intelligence: r.intelligence,
+          coding: r.coding,
+          agentic: r.agentic,
+          via: aaHitFb.via,  // already has "fallback: " prefix
+          matchedKey: aaHitFb.matchedKey,
+          variantCount: aaHitFb.variantCount,
+          releaseDate: r.releaseDate,
+        };
+        if (!matchedVia) matchedVia = aaHitFb.via;
+        matchedFallback = fallback;
+        if (r.intelligence != null) p.aaIntelligence = percentileOf(r.intelligence, aaDist.intelligence);
+        if (r.coding != null) p.aaCoding = percentileOf(r.coding, aaDist.coding);
+        if (r.agentic != null) p.aaAgentic = percentileOf(r.agentic, aaDist.agentic);
+      }
+    }
+
     const dims = computeDims(p);
     const lmEvidence = pickLmEvidence(lm);
     const aaEvidence = aa ? evidence.withoutSample(now) : null;
+    const overallLevel = evidence.best([lmEvidence && lmEvidence.level, aaEvidence && aaEvidence.level]);
+
+    // If we used fallback, force confidence to "low" (baixa) as declared in the map
+    let evidenceObj = {
+      lm: lmEvidence,
+      aa: aaEvidence,
+      overall: overallLevel,
+      heuristic: true,
+    };
+    if (matchedFallback) {
+      usedFallback = true;
+      evidenceObj = {
+        lm: lmEvidence,
+        aa: aaEvidence,
+        overall: "low", // confidence baixa declarada no mapa
+        heuristic: true,
+        fallback: {
+          base: matchedFallback.base,
+          confidence: matchedFallback.confidence || "baixa",
+          note: matchedFallback.note || "",
+          matchedVia: matchedVia,
+        },
+      };
+    }
+
     return {
       lm: lm,
       aa: aa,
@@ -536,12 +656,9 @@ function buildViewModel(opts) {
       dims: dims,
       hasQuality: anyQuality(dims),
       percentiles: p,
-      evidence: {
-        lm: lmEvidence,
-        aa: aaEvidence,
-        overall: evidence.best([lmEvidence && lmEvidence.level, aaEvidence && aaEvidence.level]),
-        heuristic: true,
-      },
+      evidence: evidenceObj,
+      fallbackUsed: usedFallback,
+      fallbackInfo: usedFallback ? matchedFallback : null,
     };
   };
 
@@ -577,7 +694,7 @@ function buildViewModel(opts) {
     meta: cache.meta || {},
     savedAt: cache.savedAt || null,
     freeVerify: freeverify.viewState(cache.freeVerify, now),
-    local: buildLocalView(cache, { benchFor: benchFor, S: S, aliasEntries: aliasEntries }),
+    local: buildLocalView(cache, { benchFor: benchForLocal, S: S, aliasEntries: aliasEntries, fallbackEntries: fallbackEntries }),
   };
   return view;
 }
@@ -646,9 +763,10 @@ module.exports = {
   ROUTER_IDS,
   PROVIDER_LABELS,
   providerLabel,
-  freeTierNote,
   familyKeyOf,
   localCandidates,
+  localCandidatesWithFallback,
+  localFallbackEntry,
   buildLocalView,
   buildViewModel,
   priceDivergenceWarnings,

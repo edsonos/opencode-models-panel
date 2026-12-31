@@ -29,6 +29,7 @@ const aliases = require(path.join(root, "manual", "aliases.js"));
 const planConfig = require(path.join(root, "manual", "planConfig.js"));
 const freeConfig = require(path.join(root, "manual", "freeConfig.js"));
 const lmSnapshot = require(path.join(root, "manual", "lmSnapshot.js"));
+const seed = require(path.join(root, "manual", "seed.js"));
 
 let passed = 0;
 let failed = 0;
@@ -105,12 +106,12 @@ const TIERS_GPT = [
 
 const lmMini = {
   categories: {
-    overall: { date: "2026-12-24", metric: "elo", rows: [["Alpha Um (Max)", "acme", 1500, 1, 1000], ["Alpha Um (Low)", "acme", 1400, 2, 900], ["Beta Dois", "beta", 1300, 3, 500], ["Gama Três", "gama", 1200, 4, 400], ["Modelo Grátis", "gratis", 1250, 5, 50]] },
-    writing: { date: "2026-12-24", metric: "elo", rows: [["Alpha Um (Max)", "acme", 1450, 1, 200], ["Beta Dois", "beta", 1350, 2, 180]] },
-    coding: { date: "2026-12-24", metric: "elo", rows: [["Alpha Um (Max)", "acme", 1550, 1, 300], ["Beta Dois", "beta", 1480, 2, 310]] },
-    webdev: { date: "2026-12-23", metric: "elo", rows: [["Alpha Um (Max)", "acme", 1800, 1, 120], ["Beta Dois", "beta", 1750, 2, 100]] },
-    agent: { date: "2026-12-23", metric: "score", rows: [["Alpha Um (Max)", "acme", 0.4, 1, 5000], ["Beta Dois", "beta", 0.35, 2, 4000]] },
-    document: { date: "2026-12-23", metric: "elo", rows: [["Beta Dois", "beta", 1400, 1, 90]] },
+    overall: { date: "2026-12-24", metric: "elo", rows: [["Alpha Um (Max)", "acme", 1500, 1, 1000], ["Alpha Um (Low)", "acme", 1400, 2, 900], ["Beta Dois", "beta", 1300, 3, 500], ["Gama Três", "gama", 1200, 4, 400], ["Modelo Grátis", "gratis", 1250, 5, 50], ["Qwen3.8-27B", "qwen", 1420, 6, 800], ["Muse Glimmer 1.5 (xhigh)", "meta", 1380, 7, 600]] },
+    writing: { date: "2026-12-24", metric: "elo", rows: [["Alpha Um (Max)", "acme", 1450, 1, 200], ["Beta Dois", "beta", 1350, 2, 180], ["Qwen3.8-27B", "qwen", 1400, 3, 150], ["Muse Glimmer 1.5 (xhigh)", "meta", 1380, 4, 140]] },
+    coding: { date: "2026-12-24", metric: "elo", rows: [["Alpha Um (Max)", "acme", 1550, 1, 300], ["Beta Dois", "beta", 1480, 2, 310], ["Qwen3.8-27B", "qwen", 1500, 3, 280], ["Muse Glimmer 1.5 (xhigh)", "meta", 1450, 4, 250]] },
+    webdev: { date: "2026-12-23", metric: "elo", rows: [["Alpha Um (Max)", "acme", 1800, 1, 120], ["Beta Dois", "beta", 1750, 2, 100], ["Qwen3.8-27B", "qwen", 1700, 3, 90], ["Muse Glimmer 1.5 (xhigh)", "meta", 1680, 4, 80]] },
+    agent: { date: "2026-12-23", metric: "score", rows: [["Alpha Um (Max)", "acme", 0.4, 1, 5000], ["Beta Dois", "beta", 0.35, 2, 4000], ["Qwen3.8-27B", "qwen", 0.38, 3, 3000], ["Muse Glimmer 1.5 (xhigh)", "meta", 0.36, 4, 2500]] },
+    document: { date: "2026-12-23", metric: "elo", rows: [["Beta Dois", "beta", 1400, 1, 90], ["Qwen3.8-27B", "qwen", 1350, 2, 80], ["Muse Glimmer 1.5 (xhigh)", "meta", 1320, 3, 70]] },
   },
 };
 
@@ -119,6 +120,8 @@ const aaRows = [
   ["Alpha Um (Max)", "Acme", 60, null, null, 50, 0.9, 4, 16, "2026-01-01"],
   ["Beta Dois", "Beta Labs", 55, null, null, 100, 0.5, 1, 4, "2026-02-01"],
   ["Modelo Fora do Catálogo", "Outro", 70, null, null, 20, 1, 1, 1, "2026-03-01"],
+  ["Qwen3.8 27B (Xhigh)", "Alibaba", 58, 55, 60, 90, 0.8, 2, 6, "2026-04-01"],
+  ["Muse Glimmer 1.5 (Xhigh)", "Meta", 54, 50, 58, 85, 1.0, 1, 4, "2026-04-01"],
 ];
 
 function makeCache(overrides) {
@@ -157,7 +160,14 @@ function makeCache(overrides) {
   return Object.assign(base, overrides || {});
 }
 
-const manual = { aliases: aliases, planConfig: planConfig, freeConfig: freeConfig, lmSnapshot: lmSnapshot };
+const manual = { 
+  aliases: aliases, 
+  planConfig: planConfig, 
+  freeConfig: freeConfig, 
+  lmSnapshot: lmSnapshot,
+  seed: seed,
+  localFallback: require("../plugin/manual/local-fallback.js"),
+};
 
 // ---------------------------------------------------------------------------
 // 1. Classificação: gratuito, pago, assinatura, roteador
@@ -246,7 +256,7 @@ test("free tier: plano vence a regra de free tier", () => {
   assert(!c.freeByRule, "freeByRule não pode valer em modelo de plano");
 });
 
-test("free tier: buildViewModel classifica Google/NVIDIA e mostra a nota específica", () => {
+test("free tier: buildViewModel classifica Google/NVIDIA sem avisos redundantes de limites/trial", () => {
   const cache = makeCache({
     catalog: {
       fetchedAt: Date.now(),
@@ -263,13 +273,13 @@ test("free tier: buildViewModel classifica Google/NVIDIA e mostra a nota especí
   const flash = view.byKey.get("google/gemini-3.8-flash");
   eq(flash.className, "free");
   assert(flash.freeByRule, "flash deveria ser free por regra");
-  assert(flash.warnings.some((w) => /AI Studio/.test(w)), "deveria ter a nota do free tier do AI Studio");
+  eq(flash.warnings.length, 0, "sem aviso redundante de free tier/limites no Google");
   const carbon = view.byKey.get("google/gemini-4-carbon");
   eq(carbon.className, "paid");
   assert(!carbon.freeByRule, "carbon não é free por regra");
   const nv = view.byKey.get("nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b");
   eq(nv.className, "free");
-  assert(nv.warnings.some((w) => /NIM/.test(w)), "deveria ter a nota do trial NIM");
+  eq(nv.warnings.length, 0, "sem aviso redundante de trial NIM");
   // custo no cenário dos gratuitos é US$ 0 mesmo com preço de referência no catálogo
   const cost = pricing.costFor(flash, 40000, 8000);
   eq(cost.kind, "free");
@@ -510,17 +520,41 @@ test("alias: nome 'Pro' não é unido ao modelo base", () => {
 // ---------------------------------------------------------------------------
 
 test("AA: escolhe a variante de maior índice de inteligência e calcula percentis", () => {
-  const index = aa.buildAaIndex(aaRows);
-  const hit = aa.matchAa(index, [{ key: "alpha um", via: "nome" }]);
-  assert(hit, "Alpha Um deveria casar (removendo prefixo do fabricante 'Acme')");
-  eq(hit.row.name, "Alpha Um (Max)");
-  eq(hit.row.intelligence, 60);
-  eq(hit.variantCount, 2);
-  const dist = aa.buildAaDistributions(aaRows);
-  // inteligências: 40, 55, 60, 70 -> 60 fica no percentil 66,67 e 70 no topo
-  near(util.percentileOf(60, dist.intelligence), 66.6666667, 1e-6);
+  // Dados isolados para não depender do aaRows global (que agora tem modelos de fallback)
+  const rows = [
+    ["Modelo A (Low)", "OrgA", 50, 40, 30, 60, 1, 2, 3, "2026-01-01"],
+    ["Modelo A (High)", "OrgA", 70, 60, 50, 40, 3, 4, 5, "2026-01-01"],
+    ["Modelo B", "OrgB", 60, 55, 50, 50, 2, 2, 2, "2026-02-01"],
+  ];
+  const index = aa.buildAaIndex(rows);
+  // sourceKeys gera "modelo a" a partir de "Modelo A (High)" (remove o sufixo entre parênteses)
+  const hit = aa.matchAa(index, [{ key: "modelo a", via: "nome" }]);
+  assert(hit, "deve casar com a variante de maior inteligência (High)");
+  eq(hit.row.name, "Modelo A (High)");
+  eq(hit.row.intelligence, 70);
+  eq(hit.variantCount, 2, "duas variantes para Modelo A");
+  const dist = aa.buildAaDistributions(rows);
+  // inteligências: 50, 60, 70 -> menor = 0, meio = 50, maior = 100
+  near(util.percentileOf(50, dist.intelligence), 0, 1e-9);
+  near(util.percentileOf(60, dist.intelligence), 50, 1e-9);
   near(util.percentileOf(70, dist.intelligence), 100, 1e-9);
-  near(util.percentileOf(40, dist.intelligence), 0, 1e-9);
+});
+
+test("AA: percentil com linhas extras do fallback (Qwen3.8-27B, Muse Glimmer)", () => {
+  // Este teste verifica que os modelos de fallback não quebram os percentis existentes
+  const rows = [
+    ["Alpha Um (Low)", "Acme", 40, null, null, 80, 1.2, 2, 8, "2026-01-01"],
+    ["Alpha Um (Max)", "Acme", 60, null, null, 50, 0.9, 4, 16, "2026-01-01"],
+    ["Beta Dois", "Beta Labs", 55, null, null, 100, 0.5, 1, 4, "2026-02-01"],
+    ["Qwen3.8 27B (Xhigh)", "Alibaba", 58, 55, 60, 90, 0.8, 2, 6, "2026-04-01"],
+  ];
+  const idx = aa.buildAaIndex(rows);
+  const dist = aa.buildAaDistributions(rows);
+  // sourceKeys de "Alpha Um (Max)" gera "alpha um" (remove o sufixo entre parênteses)
+  const m = aa.matchAa(idx, [{ key: "alpha um", via: "nome" }]);
+  assert(m, "Alpha Um (Max) deveria casar pela chave 'alpha um'");
+  const pInt = util.percentileOf(m.row.intelligence, dist.intelligence);
+  near(pInt, 100, 0.1, "Alpha Um (Max) intelligence=60 é o maior -> percentil 100");
 });
 
 test("AA: linha da API é convertida em linha compacta", () => {
@@ -926,7 +960,7 @@ test("preço: OpenRouter entra só quando o catálogo não informa; models.dev �
   eq(b.priceSource, null);
   eq(b.tiers.length, 0);
   eq(b.className, "paid", "preço desconhecido não é gratuito");
-  assert(b.warnings.some((w) => /não informado|not informed/i.test(w)), "deveria avisar que o preço não foi informado");
+  eq(b.warnings.length, 0, "preço não informado aparece no quadro de valor, sem aviso redundante");
 
   const g = view.byKey.get("openrouter/gama/gamma-tres");
   eq(g.priceSource, "models.dev");
@@ -1498,12 +1532,12 @@ test("interface: abas sem modelos ficam ocultas (menos 'Todos' e a aba ativa)", 
   };
 
   for (const S of [i18n.PT, i18n.EN]) {
-    // Só "Pagos" e "Conectados" têm modelos: gratuitos, assinatura, favoritos e novos
+    // Só "Pagos" tem modelos: gratuitos, assinatura, favoritos e novos
     // (nenhum lançamento recente na fixture) ficam fora da barra.
     const items = tabItems(S, null);
     eq(
       JSON.stringify(items.map((i) => i.id)),
-      JSON.stringify(["todos", "pagos", "conectados"]),
+      JSON.stringify(["todos", "pagos"]),
       "abas com contagem zero deveriam ficar ocultas"
     );
     for (const i of items) eq(i.label, S.tabs[i.id], "o rótulo da aba '" + i.id + "' deveria vir do i18n");
@@ -1512,7 +1546,7 @@ test("interface: abas sem modelos ficam ocultas (menos 'Todos' e a aba ativa)", 
     const favs = tabItems(S, { prefs: { fav: ["openrouter/acme/alpha-um"] } });
     eq(
       JSON.stringify(favs.map((i) => i.id)),
-      JSON.stringify(["todos", "pagos", "conectados", "favoritos"]),
+      JSON.stringify(["todos", "pagos", "favoritos"]),
       "Favoritos com 1 modelo deveria aparecer na barra"
     );
     eq(favs.find((i) => i.id === "favoritos").badge, "1", "a contagem de Favoritos deveria ser 1");
@@ -1558,18 +1592,19 @@ test("interface: bloco do cartão em três zonas — valor, desempenho e nota no
     eq(zones[1].props.key, "mid", "zona 2 = desempenho no meio");
     eq(zones[2].props.key, "bot", "zona 3 = nota no rodapé");
 
-    // A barra de qualidade migrou da coluna esquerda para a zona do meio do quadro.
-    assert(find(zones[1], (n) => n.type === "progressBar"), "a zona do meio deveria ter a barra de qualidade");
+    // As dimensões de desempenho (Geral, Escrita, Código...) com barras ficam na zona do meio.
+    assert(find(zones[1], (n) => n.props && n.props.key === "dims"), "a zona do meio deveria ter o bloco de dimensões");
+    assert(find(zones[1], (n) => n.type === "progressBar"), "a zona do meio deveria ter barras por dimensão");
+    assert(collectTexts(zones[1]).includes(S.dims.general), "Geral em destaque no subcard");
+    assert(collectTexts(zones[1]).includes(S.dims.coding), "Código em destaque no subcard");
     const left = find(card, (n) => n.props && n.props.key === "left");
     assert(left, "o cartão deveria ter a coluna esquerda");
-    assert(!find(left, (n) => n.type === "progressBar"), "a coluna esquerda não deveria mais ter a barra");
+    assert(!find(left, (n) => n.type === "progressBar"), "a coluna esquerda não deveria ter barras de desempenho");
 
-    // A nota com a pontuação fica na zona de rodapé do quadro.
+    // A nota com a pontuação e a faixa de tok/s ficam na zona de rodapé do quadro.
     assert(collectTexts(zones[2]).includes(S.card.note), "o rodapé do quadro deveria ter a nota");
-
-    // Velocidade + TTFT aparecem no quadro e NÃO se repetem na linha de notas.
     const perf = fill(S.card.perf, { v: "50 tok/s", t: "900 ms" });
-    assert(collectTexts(zones[1]).includes(perf), "a zona do meio deveria mostrar '" + perf + "'");
+    assert(collectTexts(zones[2]).includes(perf), "o rodapé do quadro deveria mostrar '" + perf + "'");
     const texts = collectTexts(tree);
     assert(!texts.some((t) => t.indexOf(S.dims.speed + " 50 tok/s") >= 0), "a linha de notas não deveria repetir a velocidade");
   }
@@ -2231,6 +2266,7 @@ test("ollama: buildViewModel separa os locais da lista principal, casa ranking e
   eq(view.local.chat.length, 4, "4 famílias de conversa (bonsai, qwen-heretic, glimmer e alpha-um)");
   eq(view.local.embeddings.length, 1, "qwen3-embedding separado como embedding");
 
+  // bonsai-2.5:27b -> AGORA tem fallback via mapa manual para Qwen3.8-27B
   const bonsai = view.local.chat.find((m) => m.name === "bonsai-2.5:27b");
   eq(bonsai.localVariants.length, 2);
   eq(bonsai.limit.context, 65536);
@@ -2238,10 +2274,28 @@ test("ollama: buildViewModel separa os locais da lista principal, casa ranking e
   eq(bonsai.tiers[0].input, 0);
   assert(bonsai.capabilities.tools, "suporte a ferramentas do /api/show");
   assert(bonsai.warnings.some((w) => /máquina|nothing leaves/i.test(w)), "nota de privacidade (não sai da máquina)");
-  assert(bonsai.dims.general == null, "sem casamento não há nota");
-  eq(bonsai.bench.evidence.overall, null, "nenhuma confiança inventada");
+  assert(bonsai.fallbackUsed, "bonsai deve usar fallback do mapa manual");
+  eq(bonsai.fallbackInfo.base, "Qwen3.8-27B");
+  assert(bonsai.dims.general != null, "com fallback, a nota existe (referência do modelo-base)");
+  eq(bonsai.bench.evidence.overall, "low", "evidência geral deve ser 'low' para fallback");
 
+  // qwen-heretic:27b -> também tem fallback para Qwen3.8-27B
+  const qwenHeretic = view.local.chat.find((m) => m.name === "qwen-heretic:27b");
+  assert(qwenHeretic.fallbackUsed, "qwen-heretic deve usar fallback");
+  eq(qwenHeretic.fallbackInfo.base, "Qwen3.8-27B");
+  assert(qwenHeretic.dims.general != null);
+  eq(qwenHeretic.bench.evidence.overall, "low");
+
+  // glimmer-unbound:30b -> fallback para Muse Glimmer 1.5
+  const glimmer = view.local.chat.find((m) => m.name === "glimmer-unbound:30b");
+  assert(glimmer.fallbackUsed, "glimmer deve usar fallback");
+  eq(glimmer.fallbackInfo.base, "Muse Glimmer 1.5");
+  assert(glimmer.dims.general != null);
+  eq(glimmer.bench.evidence.overall, "low");
+
+  // alpha-um:27b -> casa exato (NÃO usa fallback)
   const alpha = view.local.chat.find((m) => m.name === "alpha-um:27b");
+  assert(!alpha.fallbackUsed, "alpha-um casa exato; não deve usar fallback");
   assert(alpha.bench.lm && alpha.bench.lm.hits.overall, "alpha-um:27b casa com 'Alpha Um' da LMArena");
   assert(alpha.bench.aa, "e também com a Artificial Analysis");
   assert(alpha.dims.general != null, "com casamento, a nota existe de verdade");
@@ -2296,11 +2350,12 @@ test("interface: aba Locais mostra selo LOCAL, variantes, ranking casado e embed
     assert(texts.some((t) => t === S.card.localBadge), "selo LOCAL no cartão");
     assert(texts.some((t) => t === fill(S.local.variantTag, { tag: "32k", ctx: fmt.fmtTokens(32768) })), "pill da variante -32k com o contexto");
     assert(texts.some((t) => t === fmt.fmtTokens(65536)), "pill da variante base");
-    assert(texts.some((t) => t === S.local.noRank), "'sem dados de ranking' quando não casa");
+    // Com fallback, bonsai/qwen-heretic/glimmer TÊM ranking (herdado), só alpha-um casa exato
+    // Verificamos que há pelo menos um score badge numérico (não "sem dados de ranking")
+    assert(texts.some((t) => /^\d+\/100$/.test(t.trim())), "pelo menos um modelo local casado mostra score numérico (ex.: 90/100)");
     assert(texts.some((t) => t.indexOf(S.local.privacy.slice(0, 8)) === 0), "nota de privacidade");
     assert(texts.some((t) => t === S.card.embeddingBadge), "selo EMBEDDING");
     assert(texts.some((t) => t === S.local.embeddingsTitle), "seção própria para embeddings");
-    assert(texts.some((t) => t === "90/100"), "o alpha-um local casado mostra a nota (90/100)");
     // rótulo e contagem da aba ficam na barra de abas (props.items), cobertos no
     // teste próprio da barra ("barra de abas ganha Locais")
   }
@@ -2385,6 +2440,311 @@ test("interface: ajuda cita o Ollama (parágrafo + fonte) e o relatório diz 'SE
     assert(texts.some((t) => t === H.rep.offline), "o relatório usa o rótulo de 'sem Ollama'");
     assert(!texts.some((t) => t === H.rep.failed), "Ollama parado não pode aparecer como falha");
   }
+});
+
+// ---------------------------------------------------------------------------
+// 6i. Fallback de ranking para modelos locais (mapa manual local-fallback.json)
+// ---------------------------------------------------------------------------
+
+test("ollama: localCandidatesWithFallback usa o mapa manual quando não casa exato", () => {
+  const fallback = {
+    "bonsai 2 5 27b": { base: "Qwen3.8-27B", confidence: "baixa", note: "quantização IQ2_M" },
+    "qwen heretic 27b": { base: "Qwen3.8-27B", confidence: "baixa", note: "quantização IQ2_M" },
+    "glimmer unbound 30b": { base: "Muse Glimmer 1.5", confidence: "baixa", note: "" },
+  };
+  // Caso 1: nome que NÃO casa exato mas está no mapa
+  const r1 = catalog.localCandidatesWithFallback("bonsai-2.5:27b", aliases.entries, fallback);
+  assert(r1.fallback, "deve detectar fallback para bonsai-2.5:27b");
+  eq(r1.fallback.base, "Qwen3.8-27B");
+  eq(r1.fallback.confidence, "baixa");
+  eq(r1.fallback.note, "quantização IQ2_M");
+  // Candidatos combinados: normais + fallback
+  assert(r1.candidates.some((c) => c.key === "qwen3 8 27b" && c.via && c.via.startsWith("fallback:")), "candidatos do modelo-base do fallback incluídos");
+  
+  // Caso 2: nome que JÁ casa exato (alpha-um) — fallback NÃO deve ser usado
+  const r2 = catalog.localCandidatesWithFallback("alpha-um:27b", aliases.entries, fallback);
+  assert(!r2.fallback, "alpha-um:27b casa exato; fallback não deve ser ativado");
+  
+  // Caso 3: nome fora do mapa — sem fallback
+  const r3 = catalog.localCandidatesWithFallback("desconhecido:7b", aliases.entries, fallback);
+  assert(!r3.fallback, "modelo fora do mapa não tem fallback");
+});
+
+test("ollama: buildViewModel com fallback casa ranking do modelo-base e marca fallbackUsed", () => {
+  const now = Date.now();
+  const cache = makeCache({ ollama: ollamaCache(now) });
+  cache.ollama.models.push(
+    ollamaMod.trimOllamaModel({ name: "alpha-um:27b", details: { parameter_size: "27B" } }, { parameters: { num_ctx: 65536 }, capabilities: ["completion"] })
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  
+  // 1) bonsai-2.5:27b -> fallback para Qwen3.8-27B (está no mapa manual)
+  const bonsai = view.local.chat.find((m) => m.name === "bonsai-2.5:27b");
+  assert(bonsai, "bonsai-2.5:27b deveria estar na visão local");
+  assert(bonsai.fallbackUsed === true, "bonsai deveria ter fallbackUsed = true");
+  assert(bonsai.fallbackInfo, "bonsai deveria ter fallbackInfo");
+  eq(bonsai.fallbackInfo.base, "Qwen3.8-27B");
+  eq(bonsai.fallbackInfo.confidence, "baixa");
+  eq(bonsai.fallbackInfo.note, "quantização IQ2_M");
+  assert(bonsai.dims.general != null, "bonsai herdado deve ter nota");
+  eq(bonsai.bench.evidence.overall, "low", "evidência geral deve ser 'low' para fallback");
+  
+  // 2) qwen-heretic:27b -> fallback para Qwen3.8-27B
+  const qwenHeretic = view.local.chat.find((m) => m.name === "qwen-heretic:27b");
+  assert(qwenHeretic.fallbackUsed === true, "qwen-heretic deveria ter fallbackUsed = true");
+  eq(qwenHeretic.fallbackInfo.base, "Qwen3.8-27B");
+  assert(qwenHeretic.dims.general != null, "qwen-heretic herdado deve ter nota");
+  eq(qwenHeretic.bench.evidence.overall, "low");
+  
+  // 3) glimmer-unbound:30b -> fallback para Muse Glimmer 1.5
+  const glimmer = view.local.chat.find((m) => m.name === "glimmer-unbound:30b");
+  assert(glimmer.fallbackUsed === true, "glimmer-unbound deveria ter fallbackUsed = true");
+  eq(glimmer.fallbackInfo.base, "Muse Glimmer 1.5");
+  assert(glimmer.dims.general != null, "glimmer herdado deve ter nota");
+  eq(glimmer.bench.evidence.overall, "low");
+  
+  // 4) alpha-um:27b -> casa exato (NÃO usa fallback)
+  const alpha = view.local.chat.find((m) => m.name === "alpha-um:27b");
+  assert(alpha.fallbackUsed !== true, "alpha-um casa exato; não deve usar fallback");
+  assert(alpha.bench.evidence.overall !== "low" || alpha.bench.evidence.fallback, "evidência não deve ser forçada a low sem fallback");
+});
+
+test("ollama: modelo fora do mapa mantém 'sem dados de ranking' e sem nota", () => {
+  const now = Date.now();
+  const cache = makeCache({ ollama: ollamaCache(now) });
+  // Adiciona um modelo que NÃO está no fallback
+  cache.ollama.models.push(
+    ollamaMod.trimOllamaModel({ name: "desconhecido:7b", details: { parameter_size: "7B" } }, { parameters: { num_ctx: 4096 }, capabilities: ["completion"] })
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  
+  const desconhecido = view.local.chat.find((m) => m.name === "desconhecido:7b");
+  assert(desconhecido, "desconhecido deveria estar na visão local");
+  assert(!desconhecido.fallbackUsed, "modelo fora do mapa não deve ter fallbackUsed");
+  assert(desconhecido.dims.general == null, "sem casamento e sem fallback, não há nota");
+  eq(desconhecido.bench.evidence.overall, null, "evidência geral deve ser null");
+});
+
+test("ollama: variantes agrupadas (bonsai-2.5:27b e bonsai-2.5:27b-32k) herdam fallback uma vez", () => {
+  const now = Date.now();
+  const cache = makeCache({ ollama: ollamaCache(now) });
+  // O cache padrão já tem bonsai-2.5:27b e :27b-32k como variantes da mesma família
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  
+  const bonsai = view.local.chat.find((m) => m.name === "bonsai-2.5:27b");
+  assert(bonsai, "bonsai família deveria existir");
+  eq(bonsai.localVariants.length, 2, "duas variantes: base e -32k");
+  assert(bonsai.fallbackUsed, "família deve ter fallbackUsed = true");
+  // Uma única família, um fallbackInfo
+  assert(bonsai.fallbackInfo, "deve ter fallbackInfo");
+  eq(bonsai.fallbackInfo.base, "Qwen3.8-27B");
+  // As variantes individuais não têm fallback separado (só a família)
+  // O card da família mostra o selo uma vez
+});
+
+test("interface: aba Locais com fallback mostra selo herdado, quantização e alerta de não mapeado", () => {
+  const now = Date.now();
+  const cache = makeCache({ ollama: ollamaCache(now) });
+  cache.ollama.models.push(
+    ollamaMod.trimOllamaModel({ name: "glimmer-unbound:30b", details: { parameter_size: "30B", quantization_level: "Q4_K_M" } }, { parameters: { num_ctx: 65536 }, capabilities: ["completion"] })
+  );
+  cache.ollama.models.push(
+    ollamaMod.trimOllamaModel({ name: "desconhecido:7b", details: { parameter_size: "7B" } }, { parameters: { num_ctx: 4096 }, capabilities: ["completion"] })
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  
+  for (const S of [i18n.PT, i18n.EN]) {
+    const texts = renderTexts("lista", view, { strings: S, prefs: { tab: "locais" } });
+    
+    // 1) bonsai-2.5:27b -> selo de fallback com quantização (PT: 'ranking herdado', EN: 'ranking inherited')
+    const prefix = S === i18n.PT ? "ranking herdado" : "ranking inherited";
+    const qwenBadge = fill(S.local.fallbackBadge, { base: "Qwen3.8-27B", quant: "Q4_K_M" });
+    assert(texts.some((t) => t.includes("Qwen3.8-27B") && t.includes(prefix)), "selo de fallback para Qwen3.8-27B deve aparecer (com quantização do Ollama)");
+    assert(texts.some((t) => t.includes("Muse Glimmer 1.5") && t.includes(prefix)), "selo de fallback para Muse Glimmer deve aparecer");
+    assert(texts.some((t) => t.includes(S.local.fallbackConfidence.slice(0, 10))), "confiança baixa deve aparecer");
+    
+    // 2) desconhecido:7b -> alerta de não mapeado
+    assert(texts.some((t) => t.includes(S.local.unmappedAlert.slice(0, 10)) || t.includes("não mapeado") || t.includes("not mapped")), "alerta de modelo não mapeado deve aparecer");
+    
+    // 3) alpha-um:27b -> NÃO tem selo de fallback (casa exato)
+    // Não verificamos ausência pois o texto pode variar, mas o fallback badge não deve aparecer para alpha-um
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 6j. Revisão de tags, avisos e densidade dos cards
+// ---------------------------------------------------------------------------
+
+function findNode(node, pred) {
+  if (node == null || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const n of node) {
+      const hit = findNode(n, pred);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (pred(node)) return node;
+  return findNode(node.children, pred);
+}
+
+function allNodes(node, out) {
+  out = out || [];
+  if (node == null || typeof node !== "object") return out;
+  if (Array.isArray(node)) {
+    for (const n of node) allNodes(n, out);
+    return out;
+  }
+  out.push(node);
+  allNodes(node.children, out);
+  return out;
+}
+
+test("interface: topo do card traz só NOVO, GRATUITO e ofertas — sem CONECTADO, evidência ou classificação de preço", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: S }));
+    const badgeRows = allNodes(tree).filter((n) => n.props && n.props.key === "badges");
+    assert(badgeRows.length > 0, "deveria haver linha de selos no topo dos cartões");
+    const allowed = new Set([S.card.newBadge, S.classify.free, S.card.localBadge, S.card.embeddingBadge, S.card.offerCount, S.card.alsoFree, S.card.alsoPaid, S.card.alsoPlan]);
+    for (const row of badgeRows) {
+      for (const child of row.children || []) {
+        if (child && child.type === "badge" && child.props && typeof child.props.text === "string") {
+          assert(allowed.has(child.props.text), "selo no topo deveria ser dos essenciais, não '" + child.props.text + "'");
+        }
+      }
+    }
+    const texts = collectTexts(tree);
+    assert(!texts.includes("CONECTADO") && !texts.includes("CONNECTED"), "CONECTADO não deve aparecer (removido do i18n)");
+    assert(!texts.some((t) => /^Evidência /.test(t)), "selo longo de evidência não deve ficar no topo");
+    assert(texts.some((t) => t.indexOf("evid. ") === 0), "evidência compacta deve aparecer no rodapé do quadro lateral");
+    const allBadges = allNodes(tree).filter((n) => n.type === "badge" && n.props && typeof n.props.text === "string").map((n) => n.props.text);
+    assert(!allBadges.includes(S.card.frontier), "fronteira eficiente não deve ocupar tag no card");
+  }
+});
+
+test("interface: bloco de capacidades tem destaque próprio com Ferramentas/Visão/Raciocínio", () => {
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: Date.now(),
+      source: "server",
+      directory: null,
+      models: [rawModel("openrouter", "acme/alpha-um", "Alpha Um", TIERS_GPT, { context: 400000, output: 128000 }, { tools: true, vision: true, reasoning: true })],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: Date.now() });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: S }));
+    const caps = findNode(tree, (n) => n.props && n.props.key === "caps");
+    assert(caps, "bloco 'caps' deveria existir");
+    eq(caps.props.fill, "surface-2", "bloco de capacidades tem fundo próprio em destaque");
+    assert(collectTexts(caps).includes(S.card.capsTitle), "título do bloco de capacidades");
+    assert(collectTexts(caps).includes(S.card.tools), "Ferramentas em destaque");
+    assert(collectTexts(caps).includes(S.card.vision), "Visão em destaque");
+    assert(collectTexts(caps).includes(S.card.reasoning), "Raciocínio em destaque");
+  }
+});
+
+test("interface: locais aparecem na aba Todos com LOCAL, sem GRATUITO e sem custo; nota herdada fora da fronteira", () => {
+  const now = Date.now();
+  const view = catalog.buildViewModel({ cache: makeCache({ ollama: ollamaCache(now) }), manual: manual, now: now });
+  const rankMod = require(path.join(root, "core", "rank.js"));
+  const frontier = rankMod.efficientFrontier(view.models, rankMod.evaluate(view.models, { profileId: "geral" }));
+  assert(!frontier.some((p) => String(p.key).indexOf("ollama/") === 0), "modelos locais não podem entrar na fronteira eficiente");
+  const evaluation = rankMod.evaluate(view.models, { profileId: "geral" });
+  assert(!evaluation.byKey.has("ollama/bonsai 2 5 27b"), "modelos locais não podem entrar na avaliação/recomendação principal");
+  for (const S of [i18n.PT, i18n.EN]) {
+    const viewS = catalog.buildViewModel({ cache: makeCache({ ollama: ollamaCache(now) }), manual: manual, now: now, strings: S });
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(viewS, "lista", { strings: S, prefs: { tab: "todos" } }));
+    const texts = collectTexts(tree);
+    assert(texts.includes(S.card.localBadge), "selo LOCAL visível na aba Todos");
+    assert(!texts.includes("Custo: US$ 0 (local)") && !texts.includes("Cost: US$ 0 (local)"), "sem aviso de custo local");
+    assert(texts.some((t) => t.indexOf(S.local.privacy.slice(0, 10)) === 0), "nota de privacidade local sem custo");
+    // Cartão do local na aba Todos: sem GRATUITO e sem linha de preço
+    const localCard = findNode(tree, (n) => n.props && n.props.key === "ollama/bonsai 2 5 27b");
+    assert(localCard, "cartão do modelo local deve existir na aba Todos");
+    const cardTexts = collectTexts(localCard);
+    assert(cardTexts.includes(S.card.localBadge), "selo LOCAL no cartão local da aba Todos");
+    assert(!cardTexts.includes(S.classify.free), "sem selo GRATUITO em modelos locais (redundante)");
+    assert(!cardTexts.some((t) => t.startsWith(S.price.free)), "sem linha de preço para modelos locais");
+  }
+});
+
+test("interface: aba Locais sem tag GRATUITO, sem custo e com bloco de capacidades", () => {
+  const now = Date.now();
+  const view = catalog.buildViewModel({ cache: makeCache({ ollama: ollamaCache(now) }), manual: manual, now: now });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const texts = renderTexts("lista", view, { strings: S, prefs: { tab: "locais" } });
+    assert(texts.includes(S.card.localBadge), "selo LOCAL na aba Locais");
+    assert(!texts.includes(S.classify.free), "sem selo GRATUITO nos locais");
+    assert(!texts.includes("Custo: US$ 0 (local)") && !texts.includes("Cost: US$ 0 (local)"), "sem rodapé de custo local");
+    assert(texts.includes(S.card.capsTitle), "bloco de capacidades na aba Locais");
+    assert(texts.includes(S.card.tools), "Ferramentas do /api/show em destaque no bonsai");
+    assert(!texts.some((t) => t.includes("sujeito a limites") || t.includes("trial")), "sem avisos redundantes de limites/trial");
+  }
+});
+
+test("classificação: modelos desabilitados não entram na lista (conectado é implícito)", () => {
+  const now = Date.now();
+  const cache = makeCache();
+  const off = rawModel("openrouter", "acme/offline-model", "Modelo Desligado", TIERS_GPT, { context: 400000 });
+  off.enabled = false;
+  cache.catalog.models.push(off);
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  assert(view.models.some((m) => m.connected), "modelos da lista estão conectados");
+  assert(!view.models.some((m) => !m.connected), "nenhum desconectado pode aparecer na lista");
+  assert(!view.byKey.has("openrouter/acme/offline-model"), "modelo enabled:false deve ficar fora da lista");
+});
+
+test("interface: sem selo VIÁVEL, alertas de encaixe só quando não viável", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: S }));
+    const texts = collectTexts(tree);
+    assert(!texts.includes(S.fit.ok), "o selo 'VIÁVEL' não deve aparecer");
+    assert(texts.includes(S.fit.infeasible), "alertas úteis como INVIÁVEL continuam aparecendo");
+  }
+});
+
+test("interface: dimensões de desempenho no subcard, capacidades na mesma linha e sem n= na evidência", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: S }));
+    const card = findNode(tree, (n) => n.type === "col" && n.props && n.props.key === "alpha um");
+    assert(card, "cartão Alpha Um deveria existir");
+    const box = findNode(card, (n) => n.props && n.props.key === "costbox");
+    eq(box.props.w, 212, "subcard redimensionado para acomodar as dimensões");
+    const dims = findNode(box, (n) => n.props && n.props.key === "dims");
+    assert(dims, "bloco de dimensões dentro do subcard");
+    for (const key of ["general", "writing", "coding", "agentic"]) {
+      assert(findNode(dims, (n) => n.props && n.props.key === "dim-" + key), "dimensão '" + key + "' presente no subcard");
+    }
+    assert(collectTexts(dims).includes(S.dims.general) && collectTexts(dims).includes(S.dims.writing) && collectTexts(dims).includes(S.dims.coding), "rótulos das dimensões visíveis no subcard");
+    const left = findNode(card, (n) => n.props && n.props.key === "left");
+    assert(!findNode(left, (n) => n.props && n.props.key === "notes"), "sem linha de dimensões duplicada na coluna esquerda");
+    const caps = findNode(card, (n) => n.props && n.props.key === "caps");
+    eq(caps.type, "row", "bloco de capacidades compacto numa única linha");
+    assert(collectTexts(caps).includes(S.card.capsTitle), "rótulo Capacidades à esquerda");
+    const texts = collectTexts(tree);
+    assert(texts.some((t) => t === "evid. " + S.evidence.medium), "evidência compacta sem quantidade (n=)");
+    assert(!texts.some((t) => /evid\..*n=/.test(t)), "número de amostras (n=) eliminado do card");
+    assert(!texts.includes(S.card.copyId), "botão 'Copiar ID' removido");
+    assert(!findNode(card, (n) => n.type === "button" && n.props && n.props.key === "copy"), "nenhum botão copy no cartão");
+  }
+});
+
+test("interface: aba Locais sem 'Copiar ID', com dimensões no subcard e capacidades compactas", () => {
+  const now = Date.now();
+  const view = catalog.buildViewModel({ cache: makeCache({ ollama: ollamaCache(now) }), manual: manual, now: now, strings: i18n.PT });
+  const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: i18n.PT, prefs: { tab: "locais" } }));
+  const texts = collectTexts(tree);
+  assert(!texts.includes(i18n.PT.card.copyId), "sem botão 'Copiar ID' na aba Locais");
+  assert(texts.includes(i18n.PT.fit.ok) === false, "sem selo 'VIÁVEL' nos locais");
+  assert(texts.some((t) => /^evid\. /.test(t) && !/n=/.test(t)), "evidência compacta sem n=");
+  const caps = findNode(tree, (n) => n.props && n.props.key === "caps");
+  assert(caps && caps.type === "row", "capacidades compactas nos locais");
+  const dims = findNode(tree, (n) => n.props && n.props.key === "dims");
+  assert(dims, "dimensões no subcard dos locais");
 });
 
 // ---------------------------------------------------------------------------

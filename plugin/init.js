@@ -22,6 +22,7 @@ const manual = {
   freeConfig: require("./manual/freeConfig.js"),
   lmSnapshot: require("./manual/lmSnapshot.js"),
   seed: require("./manual/seed.js"),
+  localFallback: require("./manual/local-fallback.js"),
 };
 
 // Pasta local de segredos do projeto: plugin/secrets/secrets-import.json.
@@ -49,7 +50,7 @@ const DEFAULT_PREFS = {
   filters: { provider: "all", minContext: 0, tools: false, vision: false },
 };
 
-const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos", "locais"];
+const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "favoritos", "locais"];
 const SORT_IDS = ["recomendado", "desempenho", "custo-beneficio", "custo", "recente", "contexto", "velocidade"];
 
 function clampNum(value, min, max, fallback) {

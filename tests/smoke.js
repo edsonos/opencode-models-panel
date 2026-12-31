@@ -82,14 +82,10 @@ for (const m of view.models) {
     const v = m.dims[dim];
     if (v != null && (!Number.isFinite(v) || v < -1 || v > 100.5)) problem("dimensão " + dim + " fora de [0,100] em " + m.key + ": " + v);
   }
-  if (m.className === "paid" && !m.router && (!m.tiers || !m.tiers.length)) {
-    if (!m.warnings.some((w) => /Preço não informado/.test(w))) problem("pago sem preço e sem aviso: " + m.key);
-  }
   if (m.className === "free" && m.tiers.length && m.tiers.some((t) => Number(t.input) !== 0 || Number(t.output) !== 0)) {
     // preço não-zero só é aceito quando a gratuidade vem da regra manual de free tier
-    // (Google AI Studio / NVIDIA), com a nota de limites correspondente
+    // (Google AI Studio / NVIDIA); avisos de limites/trial são redundantes e foram removidos
     if (!m.freeByRule) problem("gratuito com preço não-zero: " + m.key);
-    else if (!m.warnings.some((w) => /free tier|NIM/.test(w))) problem("gratuito por regra sem a nota de limites: " + m.key);
   }
   if (m.className === "free" && m.router) problem("gratuito marcado como roteador: " + m.key);
   if (m.router && m.className !== "paid") problem("roteador fora de pagos: " + m.key);
@@ -130,7 +126,7 @@ timed("perfis x ordenações x cenários", () => {
       }
       // abas
       const nowTs = Date.now();
-      for (const tab of ["todos", "novos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos"]) {
+      for (const tab of ["todos", "novos", "gratuitos", "pagos", "assinatura", "favoritos"]) {
         const favs = view.models.slice(0, 3).map((m) => m.key);
         const filtered = uiMod.byTab(view.models, tab, favs, nowTs);
         for (const m of filtered) {

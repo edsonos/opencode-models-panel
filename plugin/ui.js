@@ -12,7 +12,7 @@ const { LM_CATEGORIES } = require("./core/lmarena.js");
 const { normText } = require("./core/util.js");
 const { PT, fill } = require("./core/i18n.js");
 
-const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "conectados", "favoritos", "locais"];
+const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "favoritos", "locais"];
 // Faixa de preço que cada aba impõe aos cartões: "Pagos por uso" só mostra oferta paga,
 // "Gratuitos" só gratuita e "Assinatura" só de plano. Abas sem faixa definida ficam null.
 const TAB_CLASS = { gratuitos: "free", pagos: "paid", assinatura: "plan" };
@@ -108,14 +108,63 @@ function evidenceLevelLabel(S, level) {
   return (E && E[level]) || level;
 }
 
-/** Selo de confiança da evidência no cartão (só quando há benchmark). */
-function evidenceBadge(S, ev) {
+/** Evidência compacta (rodapé do quadro lateral), sem ocupar o topo do cartão. */
+function evidenceCompact(S, ev) {
   if (!ev || !ev.overall) return null;
-  const E = S.evidence;
   const level = evidenceLevelLabel(S, ev.overall);
-  const variant = ev.overall === "high" ? "success" : ev.overall === "medium" ? "subtle" : ev.overall === "low" ? "warning" : "neutral";
-  const text = ev.lm && ev.lm.n != null ? fill(E.badgeN, { level: level, n: fmt.fmtInt(ev.lm.n) }) : fill(E.badge, { level: level });
-  return { text: text, variant: variant };
+  return { text: fill(S.evidence.compact, { level: level }), color: ev.overall === "low" ? "text-weak" : "text-weaker" };
+}
+
+/** Linhas visuais das dimensões de desempenho dentro do subcard à direita. */
+function dimsBlock(ui, S, m) {
+  const d = m.dims || {};
+  const specs = [
+    ["general", S.dims.general],
+    ["writing", S.dims.writing],
+    ["coding", S.dims.coding],
+    ["agentic", S.dims.agentic],
+    ["documents", S.dims.documents],
+  ];
+  const rows = [];
+  for (const [key, label] of specs) {
+    const v = d[key];
+    if (v == null) continue;
+    rows.push(
+      ui.col({ key: "dim-" + key, w: "full", gap: 2 }, [
+        ui.row({ key: "lbl", w: "full", align: "center", gap: 4 }, [
+          ui.text(label, { size: 10, color: "text-weak", grow: 1, noWrap: true }),
+          ui.text(round0(v) + "/100", { size: 10, weight: "semibold", color: "text-strong", mono: true, noWrap: true }),
+        ]),
+        ui.progressBar({ key: "bar", value: v, max: 100, height: 3, tone: scoreTone(v), w: "full" }),
+      ])
+    );
+  }
+  if (!rows.length) return ui.text(S.card.semBenchmark, { key: "dim-none", size: 10, color: "text-weaker" });
+  return ui.col({ key: "dims", w: "full", pad: 7, gap: 5, fill: "surface-1", radius: 6 }, rows);
+}
+
+/** Bloco compacto de capacidades: rótulo à esquerda e tags na mesma linha. */
+function capabilitiesBlock(ui, S, m) {
+  const caps = m.capabilities || {};
+  const bits = [];
+  if (caps.tools) bits.push(ui.badge({ key: "cap-tools", text: S.card.tools, variant: "success" }));
+  if (caps.vision) bits.push(ui.badge({ key: "cap-vision", text: S.card.vision, variant: "accent" }));
+  if (caps.reasoning) bits.push(ui.badge({ key: "cap-reason", text: S.card.reasoning, variant: "accent" }));
+  const nVars = (m.variants || []).length;
+  if (nVars) {
+    bits.push(
+      ui.badge({
+        key: "cap-vars",
+        text: nVars === 1 ? fill(S.card.variantsOne, { n: nVars }) : fill(S.card.variants, { n: nVars }),
+        variant: "subtle",
+      })
+    );
+  }
+  if (!bits.length) bits.push(ui.text(S.card.noCaps, { key: "cap-none", size: 10, color: "text-weaker" }));
+  return ui.row({ key: "caps", w: "full", pad: 7, gap: 6, align: "center", wrap: true, fill: "surface-2", radius: 8 }, [
+    ui.text(S.card.capsTitle, { key: "cap-title", size: 10, weight: "semibold", color: "text-weak" }),
+    ...bits,
+  ]);
 }
 
 /** Resumo de evidência de uma fonte para a linha de detalhe. */
@@ -354,6 +403,9 @@ function renderList(ui, env) {
 
   const scenario = pricing.getScenario(prefs.scenario);
   const now = env.now();
+  // A avaliação (recomendação, fronteira eficiente, custo-benefício) continua SOMENTE
+  // sobre o catálogo conectado: locais aparecem na aba "Todos" como exibição, sem
+  // entrar no ranking principal nem herdar recomendação de nota de fallback.
   const evaluation = rank.evaluate(data.models, {
     profileId: prefs.profile,
     input: prefs.tokensIn,
@@ -362,6 +414,7 @@ function renderList(ui, env) {
   });
   const profile = evaluation.profile;
   const base = filterBase(data.models, prefs, env.searchEditor.Text());
+  const localForTodos = filterBase(localFiltered, prefs, env.searchEditor.Text());
 
   // ---- famílias: UM cartão por modelo, reunindo as ofertas do mesmo modelo em todos os
   // provedores e variantes de preço (ex.: GLM 5.3 grátis e pago no OpenRouter, grátis no
@@ -381,7 +434,7 @@ function renderList(ui, env) {
 
   // Famílias visíveis: ordena as ofertas da aba/filtro e agrupa preservando a ordem.
   // A primeira oferta ordenada vira a primária da família nesta renderização.
-  const sortedTab = rank.sortModels(byTab(base, prefs.tab, prefs.fav, now), prefs.sort, evaluation);
+  const sortedTab = rank.sortModels(byTab(prefs.tab === "todos" ? base.concat(localForTodos) : base, prefs.tab, prefs.fav, now), prefs.sort, evaluation);
   const shown = [];
   const shownFams = new Map();
   for (const m of sortedTab) {
@@ -398,7 +451,12 @@ function renderList(ui, env) {
   // Contagens das abas também por família (uma família com oferta grátis e paga conta uma vez em cada aba).
   const counts = {};
   for (const id of TAB_IDS) {
-    counts[id] = id === "locais" ? localFiltered.length : new Set(byTab(base, id, prefs.fav, now).map(famKeyOf)).size;
+    counts[id] =
+      id === "locais"
+        ? localFiltered.length
+        : id === "todos"
+          ? new Set(byTab(base.concat(localForTodos), "todos", prefs.fav, now).map(famKeyOf)).size
+          : new Set(byTab(base, id, prefs.fav, now).map(famKeyOf)).size;
   }
 
   // Fronteira sobre as ofertas filtradas (não só as visíveis na aba): o selo não pisca
@@ -1144,7 +1202,8 @@ function renderLocalBody(ui, env, localView, families, evaluation) {
 
 /** Cartão de uma família local (modelos do Ollama): selo LOCAL, custo zero, nota de
  *  privacidade, variantes com contexto próprio e nota de ranking quando há casamento
- *  exato — sem correspondência, "sem dados de ranking" e nenhuma nota inventada. */
+ *  exato — sem correspondência, "sem dados de ranking" e nenhuma nota inventada.
+ *  Com fallback manual: mostra selo "ranking herdado de X" + alerta se não mapeado. */
 function renderLocalCard(ui, env, m, evaluation) {
   const S = env.strings;
   const state = env.state;
@@ -1159,16 +1218,17 @@ function renderLocalCard(ui, env, m, evaluation) {
   const e = evaluation ? evaluation.byKey.get(m.key) : null;
   const fit = e && e.fit ? e.fit : null;
   const isEmbedding = !!m.embedding;
-  const evBadge = evidenceBadge(S, m.bench && m.bench.evidence ? m.bench.evidence : null);
+  const evCompact = evidenceCompact(S, m.bench && m.bench.evidence ? m.bench.evidence : null);
+
+  // Fallback info
+  const fallbackUsed = !!m.fallbackUsed;
+  const fallbackInfo = m.fallbackInfo || null;
 
   // ---- coluna esquerda ----
   const left = [];
   left.push(
     ui.row({ key: "badges", w: "full", align: "center", gap: 5, wrap: true }, [
       ...m.badges.map((b, i) => ui.badge({ key: "b-" + i, text: b.text, variant: b.variant })),
-      v && v.tools ? ui.badge({ key: "b-tools", text: S.card.tools, variant: "subtle" }) : null,
-      !isEmbedding && fit ? ui.badge({ key: "b-fit", text: fitBadgeText(S, fit), variant: fitVariant(fit.status) }) : null,
-      evBadge ? ui.badge({ key: "b-ev", text: evBadge.text, variant: evBadge.variant }) : null,
     ])
   );
   left.push(ui.text(m.name, { key: "name", size: 15, weight: "semibold", color: "text-strong", noWrap: true, truncate: true }));
@@ -1199,16 +1259,50 @@ function renderLocalCard(ui, env, m, evaluation) {
   if (v && v.modifiedAt) metaBits.push(fill(S.local.modified, { date: fmt.fmtDate(v.modifiedAt) }));
   if (metaBits.length) left.push(ui.text(metaBits.join(" · "), { key: "meta", size: 11, color: "text-weak", noWrap: true, truncate: true }));
 
-  // Notas de ranking: só quando houve casamento exato nas bases.
+  // Capacidades em destaque (Ferramentas vem do /api/show; locais não declaram visão/raciocínio).
+  left.push(capabilitiesBlock(ui, S, { capabilities: { tools: !!(v && v.tools), vision: false, reasoning: false }, variants: [] }));
+
+  // Fallback badge (ranking herdado) — aparece ANTES das notas de ranking normais
+  if (fallbackUsed && fallbackInfo) {
+    const quant = v && v.quant ? v.quant : null;
+    let badgeText;
+    if (quant) {
+      badgeText = fill(S.local.fallbackBadge, { base: fallbackInfo.base, quant: quant });
+    } else {
+      badgeText = fill(S.local.fallbackBadgeNoQuant, { base: fallbackInfo.base });
+    }
+    left.push(
+      ui.row({ key: "fallback-badge", w: "full", align: "center", gap: 4 }, [
+        ui.icon("info", { size: 12, color: "status-warning" }),
+        ui.text(badgeText, { size: 11, color: "text-base", grow: 1, wrap: true }),
+      ])
+    );
+    // Confidence note
+    left.push(
+      ui.text(S.local.fallbackConfidence, { key: "fallback-conf", size: 10, color: "text-weaker", noWrap: true, truncate: true })
+    );
+  }
+
+  // Dimensões ficam no subcard à direita; aqui só a origem dos benchmarks (ou "sem dados").
   const parts = scoreParts(m, S, { noSpeed: true });
   left.push(
     ui.text(
-      parts.length ? parts.join(" · ") + sourceSuffix(m, env.getView()) : S.local.noRank,
-      { key: "notes", size: 11, color: parts.length ? "text-base" : "text-weaker", noWrap: true, truncate: true }
+      parts.length ? sourceSuffix(m, env.getView()) : S.local.noRank,
+      { key: "notes", size: 10, color: "text-weaker", noWrap: true, truncate: true }
     )
   );
   if (!parts.length && !isEmbedding) {
     left.push(ui.text(S.local.noRankHint, { key: "norank", size: 10, color: "text-weaker", noWrap: true, truncate: true }));
+  }
+
+  // Alerta para modelo não mapeado (sem ranking, sem fallback)
+  if (!parts.length && !fallbackUsed && !isEmbedding) {
+    left.push(
+      ui.row({ key: "unmapped-alert", w: "full", align: "center", gap: 4 }, [
+        ui.icon("warning", { size: 12, color: "status-warning" }),
+        ui.text(S.local.unmappedAlert, { size: 11, color: "text-base", grow: 1, wrap: true }),
+      ])
+    );
   }
 
   // Privacidade (e, no embedding, a nota de "não é conversa").
@@ -1221,7 +1315,8 @@ function renderLocalCard(ui, env, m, evaluation) {
     );
   }
 
-  // ---- quadro da direita: contexto da variante ativa + nota ----
+  // ---- subcard à direita: contexto, dimensões em destaque e nota ----
+  const fitAlert = fit && fit.status !== "ok" ? fit : null;
   const boxTop = [
     ui.text(v && v.ctx != null ? fill(S.card.boxCtx, { v: fmt.fmtTokens(v.ctx) }) : S.card.contextNone, {
       key: "cv",
@@ -1232,9 +1327,9 @@ function renderLocalCard(ui, env, m, evaluation) {
       truncate: true,
     }),
     ui.text(S.card.boxNoOut, { key: "cs", size: 10, color: "text-weaker", noWrap: true, truncate: true }),
+    !isEmbedding && fitAlert ? ui.badge({ key: "b-fit", text: fitBadgeText(S, fitAlert), variant: fitVariant(fitAlert.status) }) : null,
   ];
-  const boxMid = [];
-  if (e && e.quality != null) boxMid.push(ui.progressBar({ key: "qbar", value: e.quality, max: 100, height: 4, tone: scoreTone(e.quality), w: "full" }));
+  const boxMid = isEmbedding ? [] : [dimsBlock(ui, S, m)];
   const boxBot = isEmbedding
     ? null
     : [
@@ -1245,9 +1340,10 @@ function renderLocalCard(ui, env, m, evaluation) {
             ? ui.badge({ key: "crb", text: round0(e.quality) + "/100", variant: scoreTone(e.quality), mono: true })
             : ui.badge({ key: "crb", text: S.local.noRank, variant: "subtle" }),
         ]),
+        evCompact ? ui.text(evCompact.text, { key: "ev-compact", size: 9, color: evCompact.color, noWrap: true, truncate: true }) : null,
       ];
   const rightBox = ui.col(
-    { key: "costbox", w: 168, pad: 9, gap: 3, fill: "surface-2", radius: 8, justify: "between" },
+    { key: "costbox", w: 212, pad: 9, gap: 4, fill: "surface-2", radius: 8, justify: "between" },
     [
       ui.col({ key: "top", w: "full", gap: 3 }, boxTop),
       boxMid.length ? ui.col({ key: "mid", w: "full", gap: 3 }, boxMid) : null,
@@ -1257,16 +1353,7 @@ function renderLocalCard(ui, env, m, evaluation) {
 
   return ui.col(
     { key: m.key, w: "full", pad: 11, gap: 6, fill: "surface-1", border: "border-weak", radius: 10, hover: "surface-hover" },
-    [
-      ui.row({ key: "cols", w: "full", gap: 10, align: "stretch" }, [
-        ui.col({ key: "left", grow: 1, minW: 0, gap: 4 }, left),
-        rightBox,
-      ]),
-      ui.row({ key: "actions", w: "full", align: "center", gap: 5, wrap: true }, [
-        ui.button({ key: "copy", text: S.card.copyId, icon: "copy", variant: "ghost", size: "small", onPress: () => actions.copyId(v ? v.id : m.id) }),
-        ui.text(S.local.cost, { key: "cost", size: 10, color: "text-weaker" }),
-      ]),
-    ]
+    [ui.row({ key: "cols", w: "full", gap: 10, align: "stretch" }, [ui.col({ key: "left", grow: 1, minW: 0, gap: 4 }, left), rightBox])]
   );
 }
 
@@ -1370,14 +1457,16 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
   if (tabClass && m.className !== tabClass) m = pool[0];
 
   const e = evaluation.byKey.get(m.key);
+  const isLocal = !!m.local;
+  const displayQuality = isLocal ? rank.profileQuality(m.dims, ctx.profile) : null;
   const isFree = m.className === "free";
   const fav = prefs.fav.includes(m.key);
   const cmp = prefs.cmp.includes(m.key);
-  const onFrontier = !!(frontier && frontier.some((p) => p.key === m.key));
-  const fit = e && e.fit ? e.fit : null;
-  const evBadge = evidenceBadge(S, m.bench && m.bench.evidence ? m.bench.evidence : null);
-  const parts = scoreParts(m, S, { noSpeed: true });
-  const notesText = parts.length ? parts.join(" · ") + sourceSuffix(m, env.getView()) : S.card.semBenchmark;
+  const onFrontier = !isLocal && !!(frontier && frontier.some((p) => p.key === m.key));
+  // Só mostramos alertas de encaixe (LIMITADO / INVIÁVEL / LIMITES ?): "VIÁVEL" é
+  // redundante para a maioria dos modelos e os parâmetros do cenário são pobres.
+  const fit = e && e.fit && e.fit.status !== "ok" ? e.fit : null;
+  const evCompact = evidenceCompact(S, m.bench && m.bench.evidence ? m.bench.evidence : null);
   const reason =
     ctx.sort === "recomendado" && e
       ? rank.shortReason(m, e, { id: ctx.profile.id, label: profileLabelOf(S, ctx.profile.id) }, scenarioLabelOf(S, ctx.scenario), S)
@@ -1408,18 +1497,21 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
     if (classes.has("plan") && m.className !== "plan") familyBadges.push(ui.badge({ key: "b-also-plan", text: S.card.alsoPlan, variant: "subtle" }));
   }
 
+  // Topo enxuto: só NOVO, GRATUITO, LOCAL/EMBEDDING e ofertas da família.
+  // Classificação de preço, encaixe, evidência e fronteira saíram do topo (o restante
+  // continua visível no quadro lateral, nas notas e nos Critérios).
+  const topBadges = [];
+  if (isNew) topBadges.push(ui.badge({ key: "b-new", text: S.card.newBadge, variant: "accent" }));
+  if (isLocal) {
+    topBadges.push(ui.badge({ key: "b-local", text: S.card.localBadge, variant: "accent" }));
+    if (m.embedding) topBadges.push(ui.badge({ key: "b-embedding", text: S.card.embeddingBadge, variant: "warning" }));
+  } else if (isFree) {
+    topBadges.push(ui.badge({ key: "b-free", text: S.classify.free, variant: "success" }));
+  }
+  topBadges.push(...familyBadges);
+
   const left = [];
-  left.push(
-    ui.row({ key: "badges", w: "full", align: "center", gap: 5, wrap: true }, [
-      isNew ? ui.badge({ key: "b-new", text: S.card.newBadge, variant: "accent" }) : null,
-      ...m.badges.map((b, i) => ui.badge({ key: "b-" + i, text: b.text, variant: b.variant })),
-      ui.badge({ key: "b-conn", text: S.card.connected, variant: "subtle" }),
-      fit ? ui.badge({ key: "b-fit", text: fitBadgeText(S, fit), variant: fitVariant(fit.status) }) : null,
-      evBadge ? ui.badge({ key: "b-ev", text: evBadge.text, variant: evBadge.variant }) : null,
-      onFrontier ? ui.badge({ key: "b-front", text: S.card.frontier, variant: "accent" }) : null,
-      ...familyBadges,
-    ])
-  );
+  left.push(ui.row({ key: "badges", w: "full", align: "center", gap: 5, wrap: true }, topBadges));
   left.push(ui.text(m.name, { key: "name", size: 15, weight: "semibold", color: "text-strong", noWrap: true, truncate: true }));
   left.push(ui.text(m.fullId + "  ·  " + m.providerLabel, { key: "id", size: 11, mono: true, color: "text-weaker", noWrap: true, truncate: true, selectable: true }));
   // Seletor de oferta: todas as ofertas da família, mesmo as fora do filtro atual — menos
@@ -1440,16 +1532,11 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
   if (!isFree) {
     left.push(ui.text(priceLine(m, S) + priceVia + " · " + limitText, { key: "price", size: 12, color: "text-base", noWrap: true, truncate: true }));
   }
-  left.push(ui.text(notesText, { key: "notes", size: 11, color: parts.length ? "text-base" : "text-weaker", noWrap: true, truncate: true }));
+  // As dimensões de desempenho (Geral, Escrita, Código, Agente, Docs) agora vivem no
+  // subcard à direita; aqui fica só o motivo da recomendação.
   if (reason) left.push(ui.text(fill(S.card.why, { reason: reason }), { key: "why", size: 11, color: "text-weak", noWrap: true, truncate: true }));
 
-  const capsRow = [];
-  if (m.capabilities.tools) capsRow.push(ui.badge({ key: "cap-tools", text: S.card.tools, variant: "subtle" }));
-  if (m.capabilities.vision) capsRow.push(ui.badge({ key: "cap-vision", text: S.card.vision, variant: "subtle" }));
-  if (m.capabilities.reasoning) capsRow.push(ui.badge({ key: "cap-reason", text: S.card.reasoning, variant: "subtle" }));
-  if (m.variants.length) capsRow.push(ui.text(m.variants.length === 1 ? fill(S.card.variantsOne, { n: m.variants.length }) : fill(S.card.variants, { n: m.variants.length }), { key: "cap-vars", size: 11, color: "text-weaker" }));
-  if (!capsRow.length) capsRow.push(ui.text(S.card.noCaps, { key: "cap-none", size: 11, color: "text-weaker" }));
-  left.push(ui.row({ key: "caps", w: "full", align: "center", gap: 5, wrap: true }, capsRow));
+  left.push(capabilitiesBlock(ui, S, m));
   for (let i = 0; i < m.warnings.length; i++) {
     left.push(
       ui.row({ key: "w-" + i, w: "full", align: "center", gap: 4 }, [
@@ -1493,32 +1580,39 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
     }
   }
 
-  // Zona 1 (topo): rótulo do cenário (só pago) + valor principal + sub.
+  // Zona 1 (topo): rótulo do cenário (só pago) + valor principal + sub + encaixe.
   const boxTop = [];
   // No gratuito não cabe o rótulo do cenário de custo: o quadro é de limites, não de preço.
   if (!isFree) boxTop.push(ui.text(scenarioLabelOf(S, ctx.scenario), { key: "cl", size: 10, color: "text-weaker", noWrap: true, truncate: true }));
   boxTop.push(ui.text(costMain, { key: "cv", size: 15, weight: "semibold", color: costMainColor, noWrap: true, truncate: true }));
   boxTop.push(ui.text(costSub, { key: "cs", size: 10, color: "text-weaker", noWrap: true, truncate: true }));
+  if (fit) boxTop.push(ui.badge({ key: "b-fit", text: fitBadgeText(S, fit), variant: fitVariant(fit.status) }));
 
-  // Zona 2 (meio): barra de qualidade (veio da coluna esquerda) + velocidade/TTFT.
-  const boxMid = [];
-  if (e && e.quality != null) boxMid.push(ui.progressBar({ key: "qbar", value: e.quality, max: 100, height: 4, tone: scoreTone(e.quality), w: "full" }));
-  if (perfText) boxMid.push(ui.text(perfText, { key: "cp", size: 10, color: "text-weak", noWrap: true, truncate: true }));
+  // Zona 2 (meio): dimensões de desempenho em destaque (Geral, Escrita, Código, Agente, Docs).
+  const shownQuality = isLocal ? displayQuality : e ? e.quality : null;
+  const boxMid = [dimsBlock(ui, S, m)];
 
-  // Zona 3 (rodapé): divisor + nota com a pontuação, colada no fim do quadro.
+  // Zona 3 (rodapé): nota, faixa de tok/s e evidência compacta (sem n=).
   const boxBot = [
     ui.divider({ key: "cd" }),
     ui.row({ key: "cr", w: "full", align: "center", gap: 4 }, [
       ui.text(S.card.note, { key: "crl", size: 10, color: "text-weaker", grow: 1, noWrap: true }),
-      scoreBadgeNode(ui, S, e ? e.quality : null, "crb"),
+      scoreBadgeNode(ui, S, shownQuality, "crb"),
     ]),
   ];
+  if (perfText) boxBot.push(ui.text(perfText, { key: "cp", size: 10, color: "text-weak", noWrap: true, truncate: true }));
+  if (evCompact) {
+    boxBot.push(ui.text(evCompact.text, { key: "ev-compact", size: 9, color: evCompact.color, noWrap: true, truncate: true }));
+  }
+  if (onFrontier) {
+    boxBot.push(ui.text(S.card.frontier, { key: "b-front", size: 9, color: "text-weaker", noWrap: true, truncate: true }));
+  }
 
   const rightBox = ui.col(
-    { key: "costbox", w: 168, pad: 9, gap: 3, fill: "surface-2", radius: 8, justify: "between" },
+    { key: "costbox", w: 212, pad: 9, gap: 4, fill: "surface-2", radius: 8, justify: "between" },
     [
       ui.col({ key: "top", w: "full", gap: 3 }, boxTop),
-      boxMid.length ? ui.col({ key: "mid", w: "full", gap: 3 }, boxMid) : null,
+      ui.col({ key: "mid", w: "full", gap: 3 }, boxMid),
       ui.col({ key: "bot", w: "full", gap: 3 }, boxBot),
     ]
   );
@@ -1539,32 +1633,33 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
         ui.col({ key: "left", grow: 1, minW: 0, gap: 4 }, left),
         rightBox,
       ]),
-      ui.row({ key: "actions", w: "full", align: "center", gap: 5, wrap: true }, [
-        ui.button({ key: "use", text: S.card.use, icon: "check", variant: "primary", size: "small", onPress: () => actions.useModel(m.key) }),
-        ui.button({ key: "detail", text: S.card.details, icon: "info", variant: "neutral", size: "small", onPress: () => actions.openDetail(m.key) }),
-        ui.button({ key: "copy", text: S.card.copyId, icon: "copy", variant: "ghost", size: "small", onPress: () => actions.copyId(m.fullId) }),
-        ui.button({
-          key: "cmp",
-          text: cmp ? S.card.comparing : S.card.compare,
-          icon: cmp ? "check" : "plus",
-          variant: cmp ? "outline" : "ghost",
-          size: "small",
-          pressed: cmp,
-          onPress: () => actions.toggleCompare(m.key),
-        }),
-        ui.button({
-          key: "fav",
-          text: fav ? S.card.favIn : S.card.fav,
-          icon: fav ? "check" : "plus",
-          variant: fav ? "outline" : "ghost",
-          size: "small",
-          pressed: fav,
-          onPress: () => actions.toggleFav(m.key),
-        }),
-      ]),
-      // Grátis: preço zero + origem, no pé do cartão e bem discreto (os limites já estão
-      // no quadro da direita; quem paga continua com preço na linha principal).
-      isFree
+      !isLocal
+        ? ui.row({ key: "actions", w: "full", align: "center", gap: 6, wrap: true }, [
+            ui.button({ key: "use", text: S.card.use, icon: "check", variant: "primary", size: "small", onPress: () => actions.useModel(m.key) }),
+            ui.button({ key: "detail", text: S.card.details, icon: "info", variant: "neutral", size: "small", onPress: () => actions.openDetail(m.key) }),
+            ui.button({
+              key: "cmp",
+              text: cmp ? S.card.comparing : S.card.compare,
+              icon: cmp ? "check" : "plus",
+              variant: cmp ? "outline" : "ghost",
+              size: "small",
+              pressed: cmp,
+              onPress: () => actions.toggleCompare(m.key),
+            }),
+            ui.button({
+              key: "fav",
+              text: fav ? S.card.favIn : S.card.fav,
+              icon: fav ? "check" : "plus",
+              variant: fav ? "outline" : "ghost",
+              size: "small",
+              pressed: fav,
+              onPress: () => actions.toggleFav(m.key),
+            }),
+          ])
+        : null,
+      // Grátis: preço zero + origem, no pé do cartão e bem discreto. Modelos locais
+      // não têm preço — nunca mostram linha de custo.
+      !isLocal && isFree
         ? ui.text(priceLine(m, S) + priceVia, { key: "pfree", size: 10, color: "text-weaker", noWrap: true, truncate: true })
         : null,
     ]

@@ -51,7 +51,7 @@ Cenários padrão (tokens de entrada / saída, ajustáveis):
 
 - Preço em US$ por 1 milhão de tokens; a faixa de contexto é escolhida pelo **total de tokens de entrada** (ex.: acima de 272 mil tokens vale a 2ª faixa).
 - `custo = entrada/1.000.000 × preço_entrada + saída/1.000.000 × preço_saída`.
-- **Gratuito**: US$ 0 (sujeito a limites/quota do provedor) — inclusive quando a gratuidade vem da **regra manual de free tier** (`plugin/manual/freeConfig.js`: NVIDIA = todos os modelos; Google = lista explícita do AI Studio) **somada aos ajustes locais confirmados pela verificação automática** (`freeVerify.overrides` no cache: `addFree` entra, `removeFree` sai, `addUnavailable` marca como fora do ar; a regra `all` da NVIDIA ganha `excludeIds`), caso em que o modelo traz a nota própria de limites e o preço listado fica como referência da API paga. **Assinatura/plano**: “consome limite do plano”. **Roteador**: “preço variável” (o roteador escolhe o modelo em cada chamada). **Preço desconhecido**: “Preço: não informado” — nunca vira US$ 0.
+- **Gratuito**: US$ 0 — inclusive quando a gratuidade vem da **regra manual de free tier** (`plugin/manual/freeConfig.js`: NVIDIA = todos os modelos; Google = lista explícita do AI Studio) **somada aos ajustes locais confirmados pela verificação automática** (`freeVerify.overrides` no cache: `addFree` entra, `removeFree` sai, `addUnavailable` marca como fora do ar; a regra `all` da NVIDIA ganha `excludeIds`), caso em que o preço listado fica como referência da API paga. Avisos repetidos de limites/quota do Google e de trial da NVIDIA foram removidos dos cartões (o quadro lateral já mostra `US$ 0` / `gratuito`). **Assinatura/plano**: “no plano”. **Roteador**: “variável” (o roteador escolhe o modelo em cada chamada). **Preço desconhecido**: “não informado” — nunca vira US$ 0. Avisos textuais redundantes de roteador, plano e preço não informado também foram removidos.
 - Conversão para reais: `R$ = US$ × cotação manual` (padrão R$ 5,45; ajustável no painel; não é fonte automática).
 
 ### 4.1 Precedência de preço
@@ -84,9 +84,9 @@ Cada modelo é avaliado contra os limites informados (catálogo → OpenRouter �
 | Situação | Regra | Efeito |
 | --- | --- | --- |
 | **Inviável** | `entrada + saída > janela de contexto`, **ou** `saída > limite de saída máxima` | Sai da recomendação e da fronteira eficiente **daquele cenário**; continua na listagem, nas outras ordenações e nos detalhes |
-| **Limitado** | cabe, mas sobra menos de 20% da janela ou da saída máxima (folga curta) | Continua elegível; o selo e o motivo avisam |
+| **Limitado** | cabe, mas sobra menos de 20% da janela ou da saída máxima (folga curta) | Continua elegível; o alerta no quadro lateral e o motivo avisam |
 | **Limites desconhecidos** | algum dos limites não é informado por nenhuma fonte | O painel diz que **não sabe** — a compatibilidade nunca é presumida; o modelo continua nas recomendações |
-| **Viável** | cabe com folga de 20% ou mais | Normal |
+| **Viável** | cabe com folga de 20% ou mais | Normal; **sem selo/alerta no card** (`VIÁVEL` foi removido por ser redundante para a maioria) |
 
 - O encaixe é **recalculado** sempre que você muda os tokens manualmente ou troca o cenário.
 - Um limite desconhecido **nunca** é tratado como compatível (status “LIMITES ?”) nem como inviável: ele só vira aviso.
@@ -100,7 +100,7 @@ Cada modelo é avaliado contra os limites informados (catálogo → OpenRouter �
 - **Tamanho**: `n ≥ 5.000` = alta · `1.000 ≤ n < 5.000` = moderada · `1 ≤ n < 1.000` = baixa · sem amostra publicada = **não informada**.
 - **Atualidade**: medição com mais de 365 dias cai **um** nível (nunca sobe).
 - **Artificial Analysis** não publica amostra por modelo: nível “não informada”, com a data da coleta e a versão do índice como contexto.
-- **Confiança geral do modelo** = melhor nível entre as fontes que publicam amostra.
+- **Confiança geral do modelo** = melhor nível entre as fontes que publicam amostra. No card, aparece de forma compacta no rodapé do quadro lateral (`evid. alta`), sem a quantidade de amostras (`n=`), não no topo.
 - Métricas de fontes diferentes **não são equivalentes**: Elo e score da LMArena medem preferência humana em comparações aos pares; o índice da AA é um composto próprio. Os percentis são calculados dentro de cada base, nunca entre bases. A confiança **não altera** os pesos do ranking.
 
 ## 7. Economia, recomendação e custo-benefício
@@ -139,13 +139,18 @@ O nome do catálogo conectado é comparado com as bases nesta ordem:
 
 Não há correspondência aproximada automática: gerações diferentes, snapshots diferentes e modos “Pro” não são unidos. Se nenhuma etapa casar, o modelo fica **Sem benchmark**.
 
-**Modelos locais do Ollama** (aba **Locais**) usam o mesmo casamento, sempre pelo nome-base (`bonsai-2.5:27b`, sem a tag da variante), nesta ordem:
+**Modelos locais do Ollama** (aba **Todos**, com selo `LOCAL`, e aba **Locais**) usam o mesmo casamento, sempre pelo nome-base (`bonsai-2.5:27b`, sem a tag da variante), nesta ordem:
 
 1. nome-base normalizado;
 2. alias manual revisado (mesma tabela acima);
 3. nome-base sem o sufixo de tamanho (`bonsai 2 5 27b` → `bonsai 2 5`) — só entra se as anteriores não casarem.
+4. **mapa manual de fallback** (`plugin/manual/local-fallback.json`): se as etapas 1–3 não casarem, consulta-se este arquivo editável. A chave é o nome normalizado do modelo LOCAL (ex.: `bonsai 2 5 27b`), o valor declara o modelo-base de benchmark (**o nome exato que existe nas fontes**, ex.: `Qwen3.8-27B` ou `Muse Glimmer 1.5` — que nas fontes aparece como `Muse Glimmer 1.5 (xhigh)`/`(Xhigh)`), confiança (`baixa`) e nota opcional (ex.: `quantização IQ2_M`). O painel **nunca adivinha** parentesco — só usa o que estiver no mapa.
+   - Se houver entrada no mapa e o modelo-base casar nas fontes, a nota é exibida como **referência** com selo: "ranking herdado de Qwen3.8-27B — modelo local modificado/quantizado (IQ2_M), desempenho real abaixo desta referência".
+   - **Confiança baixa** é declarada; a nota herdada **não entra** na recomendação nem na fronteira eficiente da lista principal — é só exibição nos cartões locais (aba Todos e aba Locais).
+   - Variantes agrupadas (ex.: `bonsai-2.5:27b` e `:27b-32k`) herdam pelo mesmo item, sem duplicar o selo.
+   - Sem entrada no mapa, o cartão mantém **“sem dados de ranking”** e um alerta convida a editar o mapa.
 
-Sem correspondência, o cartão mostra **“sem dados de ranking”** e nenhuma nota é inventada. Velocidade e TTFT ficam de fora de propósito: a AA mede no hardware dos provedores, não na sua máquina.
+Sem correspondência (etapas 1–4), o cartão mostra **“sem dados de ranking”** e nenhuma nota é inventada. Velocidade e TTFT ficam de fora de propósito: a AA mede no hardware dos provedores, não na sua máquina.
 
 ## 11. Limitações conhecidas
 
