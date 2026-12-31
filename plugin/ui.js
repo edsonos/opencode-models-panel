@@ -187,6 +187,7 @@ function renderPanel(view, env) {
       const s = env.state.screen;
       if (s === "detalhe") return renderDetail(env.ui, env);
       if (s === "comparar") return renderCompare(env.ui, env);
+      if (s === "atualizacao") return renderUpdate(env.ui, env);
       if (s === "ajuda") return renderHelp(env.ui, env);
       return renderList(env.ui, env);
     } catch (err) {
@@ -209,15 +210,16 @@ function filterBase(models, prefs, searchText) {
   const q = normText(searchText);
   const terms = q ? q.split(" ") : [];
   const f = prefs.filters || {};
-  const prov = String(f.provider || "all");
+  const tags = parseProviderFilter(f.provider);
+  const inc = tags.filter((t) => t.mode === "include").map((t) => t.id);
+  const exc = tags.filter((t) => t.mode === "exclude").map((t) => t.id);
   return models.filter((m) => {
-    // Provedor tri-estado: "all" = neutro; "x" = só x; "!x" = todos MENOS x
-    // (a exclusão corta a lista atual, combinada com os demais filtros).
-    if (prov !== "all") {
+    // Filtro de provedor em TAGS: com inclusões, só elas valem; exclusões sempre
+    // subtraem. Corta a lista atual, combinado com busca, contexto, ferramentas e visão.
+    if (inc.length || exc.length) {
       const mp = String(m.providerId || "").toLowerCase();
-      if (prov.charAt(0) === "!") {
-        if (mp === prov.slice(1).toLowerCase()) return false;
-      } else if (mp !== prov.toLowerCase()) return false;
+      if (inc.length && inc.indexOf(mp) === -1) return false;
+      if (exc.indexOf(mp) !== -1) return false;
     }
     if (f.minContext && !(m.limit.context != null && m.limit.context >= f.minContext)) return false;
     if (f.tools && !m.capabilities.tools) return false;
@@ -231,35 +233,65 @@ function filterBase(models, prefs, searchText) {
 }
 
 /**
- * Próximo estado do filtro de provedor no ciclo NEUTRO → INCLUIR (só ele) →
- * EXCLUIR (todos menos ele) → NEUTRO. Clicar em "Todos os provedores" (ou em um
- * provedor fora do ciclo) recomeça por "incluir"; um provedor diferente do atual
- * também entra por "incluir" (o anterior volta a neutro sozinho).
+ * Filtro de provedor persistido como string de TAGS: "all" é o neutro; os tokens
+ * são "x" (inclui) e "!x" (exclui), separados por vírgula, na ordem em que o
+ * usuário os criou. O formato antigo ("x" / "!x" sozinho) continua válido.
  */
+function parseProviderFilter(value) {
+  const raw = String(value == null ? "" : value).trim().toLowerCase();
+  if (!raw || raw === "all") return [];
+  const out = [];
+  for (const part of raw.split(",")) {
+    const t = part.trim();
+    if (!t || t === "all") continue;
+    const excl = t.charAt(0) === "!";
+    const id = (excl ? t.slice(1) : t).trim();
+    if (!id || id === "all" || out.some((x) => x.id === id)) continue;
+    out.push({ id: id, mode: excl ? "exclude" : "include" });
+  }
+  return out;
+}
+
+/** Volta as tags para a string persistida ("all" quando não há nenhuma). */
+function serializeProviderFilter(tags) {
+  if (!tags || !tags.length) return "all";
+  return tags.map((t) => (t.mode === "exclude" ? "!" + t.id : t.id)).join(",");
+}
+
+/** Estado de UM provedor no filtro: "include" | "exclude" | "none". */
+function providerTagState(value, providerId) {
+  const id = String(providerId == null ? "" : providerId).trim().toLowerCase();
+  const hit = parseProviderFilter(value).find((t) => t.id === id);
+  return hit ? hit.mode : "none";
+}
+
+/** Ciclo do MENU: ausente → incluir → excluir → ausente (um provedor por vez).
+ *  "Todos os provedores" (ou id vazio) LIMPA todas as tags. */
 function cycleProviderFilter(current, providerId) {
-  const c = String(current == null ? "all" : current).trim().toLowerCase();
-  const v = String(providerId == null ? "" : providerId).trim().toLowerCase();
-  if (!v || v === "all") return "all";
-  if (c === v) return "!" + v;
-  if (c === "!" + v) return "all";
-  return v;
+  const id = String(providerId == null ? "" : providerId).trim().toLowerCase();
+  if (!id || id === "all") return "all";
+  const tags = parseProviderFilter(current);
+  const i = tags.findIndex((t) => t.id === id);
+  if (i === -1) tags.push({ id: id, mode: "include" });
+  else if (tags[i].mode === "include") tags[i].mode = "exclude";
+  else tags.splice(i, 1);
+  return serializeProviderFilter(tags);
 }
 
-/** Estado do filtro de provedor para exibição: "all" | "include" | "exclude". */
-function providerFilterState(current) {
-  const c = String(current == null ? "all" : current).trim().toLowerCase();
-  if (c && c.charAt(0) === "!") return { mode: "exclude", id: c.slice(1) };
-  if (c && c !== "all") return { mode: "include", id: c };
-  return { mode: "all", id: "all" };
+/** Clique na TAG: incluir ↔ excluir. Nunca remove (o ✕ da tag é que remove). */
+function toggleProviderTag(current, providerId) {
+  const id = String(providerId == null ? "" : providerId).trim().toLowerCase();
+  const tags = parseProviderFilter(current);
+  const i = tags.findIndex((t) => t.id === id);
+  if (i === -1) tags.push({ id: id, mode: "include" });
+  else tags[i].mode = tags[i].mode === "include" ? "exclude" : "include";
+  return serializeProviderFilter(tags);
 }
 
-/** Rótulo do gatilho do provedor conforme o estado ("Todos os provedores",
- *  "OpenRouter" ou "Todos menos OpenRouter"). */
-function providerTriggerText(S, options, state) {
-  if (state.mode === "all") return S.filters.providerAll;
-  const hit = options.find((o) => String(o.value).toLowerCase() === state.id);
-  const label = hit ? hit.label : state.id;
-  return state.mode === "exclude" ? fill(S.filters.providerExcept, { name: label }) : label;
+/** ✕ da tag: remove a tag e o filtro que ela aplicava. */
+function removeProviderTag(current, providerId) {
+  const id = String(providerId == null ? "" : providerId).trim().toLowerCase();
+  return serializeProviderFilter(parseProviderFilter(current).filter((t) => t.id !== id));
 }
 
 function byTab(models, tab, favs, now) {
@@ -379,7 +411,6 @@ function renderList(ui, env) {
     tokensIn: prefs.tokensIn,
     tokensOut: prefs.tokensOut,
     fx: prefs.fx,
-    sortLabel: (S.sorts[prefs.sort] && S.sorts[prefs.sort].label) || prefs.sort,
     families: familyIndex,
   };
 
@@ -426,10 +457,11 @@ function renderList(ui, env) {
 
   header.push(statusBlock(ui, env, data));
 
-  // Busca + provedor + filtros
+  // Busca: ocupa a linha inteira — os demais controles moram na linha de baixo,
+  // junto de Perfil e Ordenar.
   header.push(
-    ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
-      ui.box({ grow: 1, minW: 200 }, [
+    ui.row({ w: "full", align: "center", gap: 6 }, [
+      ui.box({ w: "full", minW: 200 }, [
         ui.field({
           editor: env.searchEditor,
           placeholder: S.list.searchPlaceholder,
@@ -439,39 +471,8 @@ function renderList(ui, env) {
           onSubmit: () => actions.rebuild(),
         }),
       ]),
-      ui.row({ align: "center", gap: 4 }, [
-        ui.text(S.filters.provider, { size: 11, color: "text-weak" }),
-        pickerTrigger(ui, env, {
-          key: "sel-provider",
-          kind: "provider",
-          label: S.filters.provider,
-          value: (prefs.filters && prefs.filters.provider) || "all",
-          text: providerTriggerText(S, providerOptions(S, data), providerFilterState((prefs.filters && prefs.filters.provider) || "all")),
-          options: providerOptions(S, data),
-          excluded: providerFilterState((prefs.filters && prefs.filters.provider) || "all").mode === "exclude",
-        }),
-      ]),
-      ui.button({
-        text: activeFilterCount(prefs) ? fill(S.list.filtersCount, { n: activeFilterCount(prefs) }) : S.list.filters,
-        icon: "sliders",
-        size: "small",
-        variant: state.ui.filtersOpen ? "contrast" : "ghost",
-        pressed: !!state.ui.filtersOpen,
-        onPress: () => actions.toggleUi("filtersOpen"),
-      }),
-      ui.button({
-        text: S.list.criteria,
-        icon: "info",
-        size: "small",
-        variant: state.ui.criteriaOpen ? "contrast" : "ghost",
-        pressed: !!state.ui.criteriaOpen,
-        onPress: () => actions.toggleUi("criteriaOpen"),
-      }),
     ])
   );
-
-  if (state.ui.filtersOpen) header.push(filtersPanel(ui, env, data));
-  if (state.ui.criteriaOpen) header.push(criteriaPanel(ui, env, data, evaluation, frontier, scenario, profile));
 
   // Abas: esconde as zeradas (sem modelos na contagem), menos "Todos" — a base — e a aba
   // ativa, que precisa continuar visível para o usuário saber onde está e poder sair.
@@ -485,7 +486,12 @@ function renderList(ui, env) {
     })
   );
 
-  // Perfil + ordenação (dois dropdowns numa linha só, para não ocupar o cabeçalho)
+  // Perfil · Ordenar · Cenário de custo · Filtro · Critérios · Provedor + tags:
+  // tudo numa linha só, com quebra automática quando não cabe na largura do painel.
+  const isLocalTab = prefs.tab === "locais";
+  const provValue = (prefs.filters && prefs.filters.provider) || "all";
+  const provTags = parseProviderFilter(provValue);
+  const provOpts = providerOptions(S, data);
   header.push(
     ui.row({ w: "full", align: "center", gap: 8, wrap: true }, [
       ui.row({ align: "center", gap: 4 }, [
@@ -508,34 +514,56 @@ function renderList(ui, env) {
           options: rank.SORTS.map((so) => ({ value: so.id, label: (S.sorts[so.id] && S.sorts[so.id].label) || so.id })),
         }),
       ]),
+      ui.row({ align: "center", gap: 4 }, [
+        ui.text(S.list.scenario, { size: 11, color: "text-weak" }),
+        pickerTrigger(ui, env, {
+          key: "sel-scenario",
+          kind: "scenario",
+          label: S.list.scenario,
+          value: prefs.scenario,
+          options: pricing.SCENARIOS.map((s) => ({
+            value: s.id,
+            label: fill(S.list.scenarioTokens, { label: scenarioLabelOf(S, s), in: fmt.fmtTokens(s.input), out: fmt.fmtTokens(s.output) }),
+          })),
+        }),
+      ]),
+      ui.button({
+        text: activeFilterCount(prefs) ? fill(S.list.filtersCount, { n: activeFilterCount(prefs) }) : S.list.filters,
+        icon: "sliders",
+        size: "small",
+        variant: state.ui.filtersOpen ? "contrast" : "ghost",
+        pressed: !!state.ui.filtersOpen,
+        onPress: () => actions.toggleUi("filtersOpen"),
+      }),
+      ui.button({
+        text: S.list.criteria,
+        icon: "info",
+        size: "small",
+        variant: state.ui.criteriaOpen ? "contrast" : "ghost",
+        pressed: !!state.ui.criteriaOpen,
+        onPress: () => actions.toggleUi("criteriaOpen"),
+      }),
+      // Provedor: dropdown que adiciona TAGS visuais ao lado (uma por seleção).
+      ui.row({ key: "prov-group", align: "center", gap: 6, wrap: true }, [
+        ui.row({ align: "center", gap: 4 }, [
+          ui.text(S.filters.provider, { size: 11, color: "text-weak" }),
+          pickerTrigger(ui, env, {
+            key: "sel-provider",
+            kind: "provider",
+            label: S.filters.provider,
+            value: provValue,
+            text: provTags.length ? provTags.map((t) => providerLabelOf(provOpts, t.id)).join(", ") : S.filters.providerAll,
+            options: provOpts,
+          }),
+        ]),
+        ...providerTagNodes(ui, env, S, provValue, provOpts, provTags),
+      ]),
     ])
   );
 
-  const isLocalTab = prefs.tab === "locais";
-  header.push(
-    ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
-      ui.text(S.list.scenario, { size: 11, color: "text-weak" }),
-      pickerTrigger(ui, env, {
-        key: "sel-scenario",
-        kind: "scenario",
-        label: S.list.scenario,
-        value: prefs.scenario,
-        options: pricing.SCENARIOS.map((s) => ({
-          value: s.id,
-          label: fill(S.list.scenarioTokens, { label: scenarioLabelOf(S, s), in: fmt.fmtTokens(s.input), out: fmt.fmtTokens(s.output) }),
-        })),
-      }),
-      ui.text(
-        fill(S.list.showing, {
-          shown: isLocalTab ? localFiltered.length : shown.length,
-          total: isLocalTab ? localAll.length : familyIndex.size,
-          profile: profileLabelOf(S, profile.id),
-          sort: ctx.sortLabel,
-        }),
-        { size: 11, color: "text-weaker" }
-      ),
-    ])
-  );
+  // Painéis dos filtros e dos critérios abrem logo abaixo dos botões que os abrem.
+  if (state.ui.filtersOpen) header.push(filtersPanel(ui, env, data));
+  if (state.ui.criteriaOpen) header.push(criteriaPanel(ui, env, data, evaluation, frontier, scenario, profile));
 
   const headerBox = ui.col({ w: "full", px: 12, pt: 10, pb: 8, gap: 7, border: "border-weak", borderWidth: 0 }, header);
 
@@ -622,6 +650,55 @@ function providerOptions(S, data) {
   return options;
 }
 
+/** Rótulo legível de um provedor a partir das opções do menu. */
+function providerLabelOf(options, id) {
+  const hit = (options || []).find((o) => String(o.value).toLowerCase() === String(id));
+  return hit ? hit.label : String(id);
+}
+
+/**
+ * Tags visuais do filtro de provedor, ao lado do dropdown: uma por seleção.
+ * Clique na tag alterna incluir ↔ excluir (excluída fica vermelha = ocultando);
+ * o ✕ remove a tag e o filtro que ela aplicava.
+ */
+function providerTagNodes(ui, env, S, current, options, tags) {
+  if (!tags.length) return [];
+  return tags.map((t) => {
+    const label = providerLabelOf(options, t.id);
+    const excluded = t.mode === "exclude";
+    return ui.row(
+      {
+        key: "ptag-" + t.id,
+        gap: 2,
+        align: "center",
+        pl: 7,
+        pr: 2,
+        py: 2,
+        radius: 5,
+        fill: excluded ? "status-danger-bg" : "accent-subtle",
+      },
+      [
+        ui.row(
+          {
+            key: "ptag-body-" + t.id,
+            role: "button",
+            label: excluded ? label + " (" + S.filters.providerExcluded + ")" : label,
+            gap: 4,
+            align: "center",
+            py: 1,
+            hover: "surface-hover",
+            press: "surface-press",
+            hoverTransition: "instant",
+            onPress: () => env.actions.setFilter({ provider: toggleProviderTag(current, t.id) }),
+          },
+          [ui.text(label, { size: 11, weight: "medium", color: excluded ? "status-danger" : "text-base" })]
+        ),
+        ui.iconButton({ key: "ptag-x-" + t.id, icon: "close", size: "small", variant: "ghost", help: S.filters.tagRemove, onPress: () => env.actions.setFilter({ provider: removeProviderTag(current, t.id) }) }),
+      ]
+    );
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Seletores (dropdowns): gatilho + popover com o menu inteiro visível
 // ---------------------------------------------------------------------------
@@ -664,8 +741,7 @@ const PICK_ROW_TEXT = Object.freeze({ size: 13, weight: "regular", lineHeight: 1
 // Só uma lista maior que isto ganha rolagem (para caber na tela); as demais crescem à vontade.
 const PICK_SCROLL_OVER = 14;
 
-/** Gatilho do seletor: abre e fecha o popover do campo, com as opções no `data`.
- *  `spec.excluded` (só no provedor) rende o ✕ laranja de "todos menos X". */
+/** Gatilho do seletor: abre e fecha o popover do campo, com as opções no `data`. */
 function pickerTrigger(ui, env, spec) {
   const def = PICKERS[spec.kind];
   const open = !!(env.popover && typeof env.popover.IsOpen === "function" && env.popover.IsOpen(pickerId(spec.kind)));
@@ -703,7 +779,6 @@ function pickerTrigger(ui, env, spec) {
       },
     },
     [
-      spec.excluded ? ui.icon("close", { key: "excl", size: 13, color: "status-warning", shrink: false }) : null,
       ui.text(text, PICKED_TEXT, { shrink: true, minW: 0, grow: 1, maxW: 260 }),
       ui.icon("chevron-down", { size: 16, color: "icon-weak", shrink: false }),
     ]
@@ -719,10 +794,15 @@ function renderPicker(ui, data, env) {
   const def = PICKERS[kind];
   const options = data && Array.isArray(data.options) ? data.options : [];
   const value = data ? data.value : undefined;
-  const provState = kind === "provider" ? providerFilterState(value) : null;
+  const isProvider = kind === "provider";
+  const providerTags = isProvider ? parseProviderFilter(value) : [];
   const rows = options.map((o, i) => {
-    const active = String(o.value) === String(value);
-    const excluded = !!(provState && provState.mode === "exclude" && String(o.value).toLowerCase() === provState.id);
+    // Provedor: estado POR TAG (✓ incluído, ✕ + selo excluído, nada = fora);
+    // nos demais seletores, o valor atual é o marcado.
+    const mode = isProvider ? providerTagState(value, o.value) : String(o.value) === String(value) ? "include" : "none";
+    // "all" só fica marcado quando não há nenhuma tag ativa.
+    const active = isProvider ? (String(o.value) === "all" ? providerTags.length === 0 : mode === "include") : mode === "include";
+    const excluded = mode === "exclude";
     const children = [ui.text(o.label, PICK_ROW_TEXT)];
     if (active) children.push(ui.icon("check", { size: 14, color: "icon-base" }));
     if (excluded) {
@@ -755,8 +835,8 @@ function renderPicker(ui, data, env) {
       children
     );
   });
-  // Dica do tri-estado no topo do menu do provedor (descobrir o ciclo pelo rótulo é caro).
-  if (provState && rows.length) {
+  // Dica do filtro em tags no topo do menu do provedor (descobrir o ciclo pelo rótulo é caro).
+  if (isProvider && rows.length) {
     rows.unshift(
       ui.row({ key: "hint", w: "full", px: 10, py: 4, align: "center" }, [
         ui.text(S.filters.providerCycleHint, { size: 10, color: "text-weaker", wrap: true }),
@@ -805,19 +885,9 @@ function freePendingSummary(pending, S) {
   return parts.join(", ");
 }
 
-function statusBlock(ui, env, data) {
-  const S = env.strings;
-  const state = env.state;
-  const saved = data.savedAt;
-  const children = [];
-
-  if (state.refreshing) {
-    children.push(ui.text(fill(S.status.updating, { detail: state.progress ? state.progress.label + (state.progress.detail ? " — " + state.progress.detail : "") : "" }), { size: 11, color: "text-interactive" }));
-    children.push(ui.progressBar({ value: state.progress ? state.progress.step : 0, max: state.progress ? state.progress.total : 5, height: 3, tone: "accent" }));
-  } else {
-    children.push(ui.text(fill(S.status.updated, { date: fmt.fmtDateTime(saved), age: ageOf(saved, env.now(), S) }), { size: 11, color: "text-weak" }));
-  }
-
+/** Tags de estado de cada fonte (catálogo, AA, LMArena, models.dev, OpenRouter,
+ *  Ollama) com a data dos dados. Vivem na tela "Atualização de dados". */
+function sourceChips(ui, S, data) {
   const chips = [];
   const chip = (text, variant) => chips.push(ui.badge({ key: "chip-" + chips.length, text: text, variant: variant || "subtle" }));
   const cat = data.catalog;
@@ -835,7 +905,28 @@ function statusBlock(ui, env, data) {
   if (data.local && data.local.present && data.local.fetchedAt) {
     chip(fill(S.status.chips.ollama, { n: data.local.count || 0, date: fmt.fmtDate(data.local.fetchedAt) }));
   }
-  children.push(ui.row({ w: "full", gap: 4, wrap: true, align: "center" }, chips));
+  return chips;
+}
+
+function statusBlock(ui, env, data) {
+  const S = env.strings;
+  const state = env.state;
+  const saved = data.savedAt;
+  const children = [];
+
+  if (state.refreshing) {
+    children.push(ui.text(fill(S.status.updating, { detail: state.progress ? state.progress.label + (state.progress.detail ? " — " + state.progress.detail : "") : "" }), { size: 11, color: "text-interactive" }));
+    children.push(ui.progressBar({ value: state.progress ? state.progress.step : 0, max: state.progress ? state.progress.total : 5, height: 3, tone: "accent" }));
+  } else {
+    // A linha da data + o link para a tela "Atualização de dados": as tags por
+    // fonte moram lá (esta linha só diz quando os dados foram gravados).
+    children.push(
+      ui.row({ key: "upd-line", align: "center", gap: 6, wrap: true }, [
+        ui.text(fill(S.status.updated, { date: fmt.fmtDateTime(saved), age: ageOf(saved, env.now(), S) }), { size: 11, color: "text-weak" }),
+        ui.button({ key: "more-details", text: S.status.moreDetails, size: "small", variant: "ghost", onPress: () => env.actions.openUpdate() }),
+      ])
+    );
+  }
 
   const warn = [];
   // Free tier: pendência de divergência (lista externa ≠ regra vigente) e/ou falta de chave.
@@ -867,7 +958,7 @@ function filtersPanel(ui, env, data) {
   const prefs = env.prefs;
   const actions = env.actions;
   const f = prefs.filters || {};
-  // O filtro de provedor mora no cabeçalho (linha da busca); aqui ficam os demais.
+  // O filtro de provedor mora na linha de baixo (com Perfil e Ordenar); aqui ficam os demais.
   const ctxOptions = [{ value: "0", label: S.filters.ctxAny }].concat(
     [32000, 128000, 200000, 400000, 1000000].map((n) => ({ value: String(n), label: fill(S.filters.ctx, { n: fmt.fmtTokens(n) }) }))
   );
@@ -1891,6 +1982,81 @@ function renderCompare(ui, env) {
 }
 
 // ---------------------------------------------------------------------------
+// Atualização de dados: a última atualização em detalhe (fontes + relatório)
+// ---------------------------------------------------------------------------
+
+function renderUpdate(ui, env) {
+  const S = env.strings;
+  const U = S.upd;
+  const H = S.help;
+  const data = env.getView();
+  const state = env.state;
+  const children = [];
+
+  children.push(
+    ui.row({ w: "full", align: "center", gap: 6 }, [
+      ui.button({ text: U.back, icon: "arrow-left", size: "small", variant: "ghost", onPress: () => env.actions.back() }),
+      ui.text(U.title, { size: 16, weight: "semibold", color: "text-strong" }),
+    ])
+  );
+  children.push(ui.text(U.intro, { size: 12, color: "text-weak", wrap: true }));
+
+  if (!state.refreshing) {
+    children.push(ui.text(fill(S.status.updated, { date: fmt.fmtDateTime(data.savedAt), age: ageOf(data.savedAt, env.now(), S) }), { size: 12, color: "text-base" }));
+  }
+
+  // Estado de cada fonte: quando os dados dela foram gravados.
+  children.push(ui.text(U.sourcesTitle, { size: 13, weight: "semibold", color: "text-strong" }));
+  children.push(ui.row({ w: "full", gap: 4, wrap: true, align: "center" }, sourceChips(ui, S, data)));
+
+  const fv = data.freeVerify;
+  children.push(ui.text(fv && fv.checkedAt ? fill(U.freeVerify, { date: fmt.fmtDateTime(fv.checkedAt) }) : U.freeVerifyNone, { size: 11, color: "text-weak" }));
+
+  // Relatório da última execução: o que cada fonte retornou na última atualização.
+  children.push(ui.text(U.reportTitle, { size: 13, weight: "semibold", color: "text-strong" }));
+  const rep = [];
+  if (state.report && state.report.length) {
+    state.report.forEach((r, i) => {
+      const statusText =
+        r.status === "ok"
+          ? H.rep.ok
+          : r.status === "falhou"
+            ? H.rep.failed
+            : r.status === "sem-chave"
+              ? H.rep.nokey
+              : r.status === "reserva"
+                ? H.rep.fallback
+                : r.status === "offline"
+                  ? H.rep.offline
+                  : H.rep.skip;
+      rep.push(
+        ui.row({ key: "rep-" + i, w: "full", gap: 6, align: "start" }, [
+          ui.text(statusText, { size: 10, weight: "semibold", w: 70, color: r.status === "ok" ? "status-success" : r.status === "falhou" ? "status-danger" : "text-weak" }),
+          ui.text(r.label + ": " + r.detail, { size: 11, color: "text-weak", grow: 1, wrap: true }),
+        ])
+      );
+    });
+  } else if (data.meta && Object.keys(data.meta).length) {
+    Object.keys(data.meta).forEach((k, i) => {
+      const m = data.meta[k];
+      rep.push(
+        ui.text(fill(H.sections.relatorio.metaLine, { k: k, a: fmt.fmtDateTime(m.lastAttempt), s: fmt.fmtDateTime(m.lastSuccess), err: m.error ? " · " + m.error : "" }), {
+          key: "meta-" + i,
+          size: 11,
+          color: "text-weak",
+          wrap: true,
+        })
+      );
+    });
+  } else {
+    rep.push(ui.text(U.noReport, { key: "rep-none", size: 11, color: "text-weak", wrap: true }));
+  }
+  children.push(ui.col({ w: "full", gap: 4 }, rep));
+
+  return ui.col({ w: "full", h: "full", scrollY: true, pad: 14, gap: 8, fill: "bg-base" }, children);
+}
+
+// ---------------------------------------------------------------------------
 // Ajuda
 // ---------------------------------------------------------------------------
 
@@ -2049,9 +2215,16 @@ module.exports = {
   pickerTitle,
   pickerTrigger,
   renderPicker,
+  parseProviderFilter,
+  serializeProviderFilter,
+  providerTagState,
   cycleProviderFilter,
-  providerFilterState,
-  providerTriggerText,
+  toggleProviderTag,
+  removeProviderTag,
+  providerLabelOf,
+  providerTagNodes,
+  sourceChips,
+  renderUpdate,
   filterLocalFamilies,
   renderLocalBody,
   PICKER_KINDS,

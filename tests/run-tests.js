@@ -1698,31 +1698,79 @@ test("interface: o menu do seletor cresce com o conteúdo, marca o valor e aplic
 });
 
 // ---------------------------------------------------------------------------
-// 6f. Filtro de provedor tri-estado: neutro → incluir (só ele) → excluir (todos menos ele)
+// 6f. Filtro de provedor em TAGS: várias inclusões/exclusões ao mesmo tempo
 // ---------------------------------------------------------------------------
 
-test("filtro provedor: ciclo neutro → incluir → excluir → neutro", () => {
-  eq(uiMod.cycleProviderFilter("all", "nvidia"), "nvidia", "1º clique: só ele");
-  eq(uiMod.cycleProviderFilter("nvidia", "nvidia"), "!nvidia", "2º clique no mesmo: todos menos ele");
-  eq(uiMod.cycleProviderFilter("!nvidia", "nvidia"), "all", "3º clique: volta ao neutro");
-  eq(uiMod.cycleProviderFilter("all", "all"), "all", "'Todos os provedores' sempre limpa");
-  eq(uiMod.cycleProviderFilter("!nvidia", "all"), "all", "limpar também desfaz a exclusão");
-  eq(uiMod.cycleProviderFilter("google", "nvidia"), "nvidia", "provedor diferente entra por 'incluir' (o anterior cai sozinho)");
-  eq(uiMod.cycleProviderFilter("!google", "nvidia"), "nvidia", "mesmo com outro excluído antes");
+test("filtro provedor: ciclo por menu (inclui → exclui → limpa) com tags múltiplas", () => {
+  eq(uiMod.cycleProviderFilter("all", "nvidia"), "nvidia", "1º clique: inclui só ele");
+  eq(uiMod.cycleProviderFilter("nvidia", "nvidia"), "!nvidia", "2º clique no mesmo: agora exclui");
+  eq(uiMod.cycleProviderFilter("!nvidia", "nvidia"), "all", "3º clique: remove a tag (neutro)");
+  eq(uiMod.cycleProviderFilter("all", "all"), "all", "'Todos os provedores' no neutro não faz nada");
+  eq(uiMod.cycleProviderFilter("!nvidia", "all"), "all", "'Todos os provedores' LIMPA todas as tags");
+  eq(uiMod.cycleProviderFilter("google", "all"), "all", "...mesmo com inclusões ativas");
+  eq(uiMod.cycleProviderFilter("google", "nvidia"), "google,nvidia", "provedor diferente é UM A MAIS (o anterior permanece)");
+  eq(uiMod.cycleProviderFilter("!google", "nvidia"), "!google,nvidia", "inclui junto de uma exclusão existente");
   eq(uiMod.cycleProviderFilter(" NVIDIA ", "Nvidia"), "!nvidia", "caixa e espaços não mudam o resultado");
   eq(uiMod.cycleProviderFilter("all", ""), "all", "valor vazio não quebra");
 });
 
-test("filtro provedor: estado decodificado para exibição", () => {
-  eq(uiMod.providerFilterState("all"), { mode: "all", id: "all" });
-  eq(uiMod.providerFilterState(undefined), { mode: "all", id: "all" });
-  eq(uiMod.providerFilterState("google"), { mode: "include", id: "google" });
-  eq(uiMod.providerFilterState("!google"), { mode: "exclude", id: "google" });
-  const S = i18n.PT;
-  const opts = [{ value: "all", label: S.filters.providerAll }, { value: "google", label: "Google AI Studio" }];
-  eq(uiMod.providerTriggerText(S, opts, uiMod.providerFilterState("all")), S.filters.providerAll);
-  eq(uiMod.providerTriggerText(S, opts, uiMod.providerFilterState("google")), "Google AI Studio");
-  eq(uiMod.providerTriggerText(S, opts, uiMod.providerFilterState("!google")), fill(S.filters.providerExcept, { name: "Google AI Studio" }));
+test("filtro provedor: parse/serialize das tags e estado por provedor", () => {
+  eq(uiMod.parseProviderFilter("all"), []);
+  eq(uiMod.parseProviderFilter(undefined), []);
+  eq(uiMod.parseProviderFilter(""), []);
+  eq(uiMod.parseProviderFilter("google"), [{ id: "google", mode: "include" }]);
+  eq(uiMod.parseProviderFilter("!google"), [{ id: "google", mode: "exclude" }]);
+  eq(uiMod.parseProviderFilter("openrouter, !meta ,openrouter"), [
+    { id: "openrouter", mode: "include" },
+    { id: "meta", mode: "exclude" },
+  ], "ordem preservada, espaços aparados e duplicata descartada");
+  eq(uiMod.serializeProviderFilter([]), "all");
+  eq(uiMod.serializeProviderFilter([{ id: "openrouter", mode: "include" }, { id: "meta", mode: "exclude" }]), "openrouter,!meta");
+  // round-trip do formato persistido
+  eq(uiMod.parseProviderFilter(uiMod.serializeProviderFilter([{ id: "a", mode: "include" }, { id: "b", mode: "exclude" }])), [
+    { id: "a", mode: "include" },
+    { id: "b", mode: "exclude" },
+  ]);
+  // estado de UM provedor no conjunto
+  eq(uiMod.providerTagState("all", "google"), "none");
+  eq(uiMod.providerTagState("google", "google"), "include");
+  eq(uiMod.providerTagState("!google", "google"), "exclude");
+  eq(uiMod.providerTagState("google", "meta"), "none", "quem não está nas tags não é afetado");
+  eq(uiMod.providerTagState("google,!meta", "meta"), "exclude");
+  // rótulo legível a partir das opções do menu
+  const opts = [{ value: "all", label: "Todos os provedores" }, { value: "google", label: "Google AI Studio" }];
+  eq(uiMod.providerLabelOf(opts, "google"), "Google AI Studio");
+  eq(uiMod.providerLabelOf(opts, "desconhecido"), "desconhecido", "provedor sem opção usa o próprio id");
+});
+
+test("filtro provedor: clicar na tag inverte; o ✕ remove; qualquer quantidade combina", () => {
+  eq(uiMod.toggleProviderTag("all", "openrouter"), "openrouter", "tag ausente entra incluída");
+  eq(uiMod.toggleProviderTag("openrouter", "openrouter"), "!openrouter", "clique na tag incluída vira exclusão (vermelha)");
+  eq(uiMod.toggleProviderTag("!openrouter", "openrouter"), "openrouter", "clique na tag vermelha volta a incluir");
+  eq(uiMod.removeProviderTag("openrouter,!meta", "openrouter"), "!meta", "o ✕ remove só aquela tag");
+  eq(uiMod.removeProviderTag("!meta", "meta"), "all", "remover a última volta ao neutro");
+  eq(uiMod.removeProviderTag("all", "google"), "all", "remover no neutro não quebra");
+  // inclusões e exclusões misturadas: inclusões restringem, exclusões subtraem
+  const now = Date.now();
+  const cache = makeCache({
+    catalog: {
+      fetchedAt: now,
+      source: "server",
+      directory: null,
+      models: [
+        rawModel("openrouter", "acme/alpha-um", "Alpha Um", TIERS_GPT, { context: 400000, output: 128000 }),
+        rawModel("google", "gemini-3.8-flash", "Gemini 3.8 Flash", [{ input: 1.5, output: 7.5 }], { context: 1048576, output: 65536 }),
+        rawModel("nvidia", "z-ai/glm-5.3-flash", "GLM 5.3 Flash", [{ input: 0, output: 0 }], { context: 200000, output: 32000 }),
+        rawModel("meta", "llama-5-405b", "Llama 5 405B", [{ input: 2, output: 6 }], { context: 256000, output: 32000 }),
+      ],
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  const F = (provider) => uiMod.filterBase(view.models, { filters: { provider: provider, minContext: 0, tools: false, vision: false } }, "");
+  eq(F("openrouter,google").length, 2, "duas inclusões: os dois provedores");
+  eq(F("openrouter,!google").length, 1, "inclusão + exclusão: OpenRouter menos os Google");
+  eq(F("!google,!meta").length, 2, "duas exclusões subtraem as duas");
+  assert(!F("openrouter,!google").some((m) => m.providerId === "google"), "a exclusão vale mesmo com inclusões ativas");
 });
 
 test("filtro provedor: os três estados cortam a lista e combinam com os outros filtros", () => {
@@ -1800,33 +1848,216 @@ test("filtro provedor: menu marca incluído (✓) e excluído (✕ + selo), e o 
   eq(picked[picked.length - 1], { provider: "all" }, "3º clique = neutro de novo");
 });
 
-test("filtro provedor: gatilho excluído é óbvio (✕ + 'Todos menos X') e conta como filtro ativo", () => {
+test("filtro provedor: tags visuais ao lado do dropdown (incluída e vermelha com ✕) e contam como filtro", () => {
   const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  const findNode = (node, pred) => {
+    if (node == null || typeof node !== "object") return null;
+    if (Array.isArray(node)) {
+      for (const n of node) {
+        const hit = findNode(n, pred);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (pred(node)) return node;
+    return findNode(node.children, pred);
+  };
+  const key = (k) => (n) => n.type === "row" && n.props && n.props.key === k;
+
   for (const S of [i18n.PT, i18n.EN]) {
+    const picked = [];
     const tree = uiMod.renderPanel(
       { Memo: (id, ver, fn) => fn() },
-      renderEnv(view, "lista", { strings: S, prefs: { filters: { provider: "!openrouter", minContext: 0, tools: false, vision: false } } })
+      renderEnv(view, "lista", {
+        strings: S,
+        prefs: { filters: { provider: "openrouter,!google", minContext: 0, tools: false, vision: false } },
+        actions: { setFilter: (patch) => picked.push(patch) },
+      })
     );
     const texts = collectTexts(tree);
-    assert(texts.some((t) => t === fill(S.filters.providerExcept, { name: "OpenRouter" })), "o gatilho deveria dizer 'Todos menos OpenRouter'");
-    assert(texts.some((t) => t === fill(S.list.filtersCount, { n: 1 })), "a exclusão conta como filtro ativo no botão Filtros");
-    let trigger = null;
-    (function walk(n) {
-      if (trigger || n == null || typeof n !== "object") return;
-      if (Array.isArray(n)) return n.forEach(walk);
-      if (n.type === "row" && n.props && n.props.key === "sel-provider") {
-        trigger = n;
-        return;
-      }
-      walk(n.children);
-    })(tree);
-    assert(trigger, "o gatilho do provedor deveria existir");
-    assert((trigger.children || []).some((c) => c.type === "icon" && c.props === "close"), "o gatilho excluído deveria carregar o ✕ laranja");
+
+    // As duas tags existem, na ordem escolhida, com a cor certa.
+    const inc = findNode(tree, key("ptag-openrouter"));
+    const exc = findNode(tree, key("ptag-google"));
+    assert(inc, "a inclusão vira tag visível ao lado do dropdown");
+    assert(exc, "a exclusão também vira tag visível");
+    eq(inc.props.fill, "accent-subtle", "tag incluída é neutra/accent");
+    eq(exc.props.fill, "status-danger-bg", "tag excluída fica VERMELHA (ocultando)");
+    assert(!findNode(tree, key("ptag-nvidia")), "provedor sem tag não aparece");
+
+    // Cada tag tem o seu ✕, que remove só ela.
+    const xInc = findNode(tree, (n) => n.type === "iconButton" && n.props && n.props.key === "ptag-x-openrouter");
+    const xExc = findNode(tree, (n) => n.type === "iconButton" && n.props && n.props.key === "ptag-x-google");
+    assert(xInc && xExc, "cada tag carrega o seu ✕");
+    xExc.props.onPress();
+    eq(picked[picked.length - 1], { provider: "openrouter" }, "o ✕ da tag remove só aquela tag");
+    xInc.props.onPress();
+    eq(picked[picked.length - 1], { provider: "!google" }, "o ✕ da tag incluída também remove só ela");
+
+    // Clicar no corpo da tag inverte o modo (inclui ↔ exclui).
+    const body = findNode(tree, key("ptag-body-openrouter"));
+    assert(body, "o corpo da tag é clicável");
+    body.props.onPress();
+    eq(picked[picked.length - 1], { provider: "!openrouter,!google" }, "clique na tag inverte incluir → excluir");
+
+    // O gatilho mostra as tags ativas (não o rótulo neutro) e a contagem de filtros continua.
+    const trigger = findNode(tree, key("sel-provider"));
+    assert(trigger, "o gatilho do provedor continua na linha de baixo");
+    const triggerTexts = collectTexts(trigger);
+    assert(!triggerTexts.includes(S.filters.providerAll), "com tags ativas o gatilho não diz 'Todos os provedores'");
+    assert(
+      triggerTexts.some((t) => t.indexOf("OpenRouter") === 0),
+      "o gatilho resume as tags ativas"
+    );
+    assert(texts.includes(fill(S.list.filtersCount, { n: 1 })), "o botão Filtros conta a seleção de provedor");
+
+    // Sem tags: gatilho neutro e nenhuma tag na tela.
+    const neutral = uiMod.renderPanel(
+      { Memo: (id, ver, fn) => fn() },
+      renderEnv(view, "lista", { strings: S, prefs: { filters: { provider: "all", minContext: 0, tools: false, vision: false } } })
+    );
+    const neutralTrigger = findNode(neutral, key("sel-provider"));
+    assert(collectTexts(neutralTrigger).includes(S.filters.providerAll), "no neutro o gatilho diz 'Todos os provedores'");
+    assert(!findNode(neutral, key("ptag-openrouter")), "sem tags não há nenhuma tag na tela");
+    assert(!collectTexts(neutral).includes(fill(S.list.filtersCount, { n: 1 })), "sem seleção o botão volta a ser só 'Filtros'");
   }
 });
 
 // ---------------------------------------------------------------------------
-// 6g. Modelos locais do Ollama (aba "Locais")
+// 6g. Cabeçalho novo: busca larga, controles na linha de baixo e tela
+//     "Atualização de dados" (chips por fonte saíram da lista)
+// ---------------------------------------------------------------------------
+
+/** Coleta todas as keys de um subárvore (para achar a linha que reúne os controles). */
+function subtreeKeys(node, out) {
+  out = out || new Set();
+  if (node == null || typeof node !== "object") return out;
+  if (Array.isArray(node)) {
+    for (const n of node) subtreeKeys(n, out);
+    return out;
+  }
+  if (node.props && node.props.key != null) out.add(String(node.props.key));
+  subtreeKeys(node.children, out);
+  return out;
+}
+
+test("interface: controles (Perfil, Ordenar, Cenário, Filtro, Critérios, Provedor) ficam na mesma linha de baixo", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", {}));
+  // Uma SÓ linha com wrap reúne todos os controles…
+  const rows = [];
+  (function walk(n) {
+    if (n == null || typeof n !== "object") return;
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (n.type === "row" && n.props && n.props.wrap) rows.push(n);
+    walk(n.children);
+  })(tree);
+  const wanted = ["sel-profile", "sel-sort", "sel-scenario", "sel-provider"];
+  const found = rows.find((r) => {
+    const keys = subtreeKeys(r);
+    return wanted.every((k) => keys.has(k)) && keys.has("prov-group");
+  });
+  assert(found, "Perfil, Ordenar, Cenário, Provedor (+ tags) e os botões de filtro devem dividir a mesma linha com quebra");
+  const keys = subtreeKeys(found);
+  assert(keys.has("prov-group"), "o grupo do provedor com as tags está nessa linha");
+  // A busca ocupa a largura inteira: existe uma box full contendo o campo.
+  const hasField = (n) => {
+    if (n == null || typeof n !== "object") return false;
+    if (Array.isArray(n)) return n.some(hasField);
+    if (n.type === "field") return true;
+    return hasField(n.children);
+  };
+  const hasFullBoxWithField = (function search(n) {
+    if (n == null || typeof n !== "object") return false;
+    if (Array.isArray(n)) return n.some(search);
+    if (n.type === "box" && n.props && n.props.w === "full" && hasField(n.children)) return true;
+    return search(n.children);
+  })(tree);
+  assert(hasFullBoxWithField, "o campo de busca deve estar numa box de largura total");
+});
+
+test("interface: 'Mais detalhes' some com as chips da lista e abre a tela Atualização de dados", () => {
+  const view = catalog.buildViewModel({ cache: makeCache(), manual: manual, now: Date.now() });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const opened = [];
+    const tree = uiMod.renderPanel(
+      { Memo: (id, ver, fn) => fn() },
+      renderEnv(view, "lista", { strings: S, actions: { openUpdate: () => opened.push("open") } })
+    );
+    const texts = collectTexts(tree);
+
+    // As tags por fonte NÃO aparecem mais na lista…
+    let chips = 0;
+    (function walk(n) {
+      if (n == null || typeof n !== "object") return;
+      if (Array.isArray(n)) return n.forEach(walk);
+      if (n.type === "badge" && n.props && typeof n.props.key === "string" && n.props.key.indexOf("chip-") === 0) chips++;
+      walk(n.children);
+    })(tree);
+    eq(chips, 0, "nenhuma chip de fonte na lista");
+
+    // …mas o link "Mais detalhes" está ao lado da data e abre a tela certa.
+    const link = (function find(n) {
+      if (n == null || typeof n !== "object") return null;
+      if (Array.isArray(n)) {
+        for (const x of n) {
+          const hit = find(x);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      if (n.type === "button" && n.props && n.props.key === "more-details") return n;
+      return find(n.children);
+    })(tree);
+    assert(link, "o link 'Mais detalhes' existe ao lado de 'Dados atualizados em…'");
+    eq(link.props.text, S.status.moreDetails, "o link usa o texto do i18n");
+    link.props.onPress();
+    eq(opened.length, 1, "o link chama openUpdate");
+
+    // A data continua na lista.
+    assert(texts.some((t) => t.indexOf(S.status.updated.split("{")[0]) === 0), "a linha de 'Dados atualizados em…' continua na lista");
+  }
+});
+
+test("interface: tela Atualização de dados mostra data, fontes (chips) e o relatório da última execução", () => {
+  const now = Date.now();
+  const cache = makeCache({ meta: { aa: { lastAttempt: now, lastSuccess: now, error: null } } });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: now });
+  for (const S of [i18n.PT, i18n.EN]) {
+    // sem relatório desta sessão: cai no meta (última tentativa/sucesso por fonte)
+    const plain = renderTexts("atualizacao", view, { strings: S });
+    assert(plain.includes(S.upd.title), "título da tela");
+    assert(plain.includes(S.upd.back), "botão de voltar");
+    assert(plain.some((t) => t.indexOf(S.upd.intro.slice(0, 20)) === 0), "introdução");
+    assert(plain.some((t) => t.indexOf(S.upd.sourcesTitle) === 0 || t === S.upd.sourcesTitle), "seção das fontes");
+    assert(plain.some((t) => t.indexOf(S.status.chips.catalog.split("{")[0]) === 0), "chip do catálogo com a data");
+    assert(plain.some((t) => t.indexOf(S.status.chips.aa.split("{")[0]) === 0), "chip da AA com a data");
+    assert(plain.includes(S.upd.reportTitle), "seção do relatório");
+    assert(plain.some((t) => t.indexOf("aa:") === 0 || t.indexOf("• aa") === 0), "o meta da fonte aparece");
+
+    // com relatório da última atualização: status + detalhe por fonte
+    const rep = [
+      { id: "aa", label: "Artificial Analysis", status: "ok", detail: "835 modelos" },
+      { id: "ollama", label: "Ollama (local)", status: "offline", detail: "sem resposta" },
+    ];
+    const withRep = renderTexts("atualizacao", view, { strings: S, state: { report: rep } });
+    assert(withRep.includes(S.help.rep.ok), "status 'ok' no relatório");
+    assert(withRep.includes(S.help.rep.offline), "status 'offline' no relatório (nunca 'falhou')");
+    assert(withRep.some((t) => t.indexOf("Artificial Analysis: 835 modelos") >= 0), "linha da fonte com o detalhe");
+    assert(withRep.some((t) => t.indexOf("Ollama (local): sem resposta") >= 0), "linha do Ollama com o detalhe");
+
+    // sem nada: aviso honesto, não erro
+    const empty = renderTexts("atualizacao", catalog.buildViewModel({ cache: { schema: 1, savedAt: now, catalog: { fetchedAt: now, source: "server", directory: null, models: [] }, meta: {} }, manual: manual, now: now }), {
+      strings: S,
+      state: { report: null },
+    });
+    assert(empty.includes(S.upd.noReport), "sem atualização na sessão diz que não há relatório");
+    assert(!empty.includes(S.errors.panel), "nunca cai na tela de erro");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 6h. Modelos locais do Ollama (aba "Locais")
 // ---------------------------------------------------------------------------
 
 /** Fixture com a máquina de referência: bonsai-2.5:27b (+ variante -32k),

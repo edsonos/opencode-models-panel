@@ -7,7 +7,7 @@ Obrigado pelo interesse! Este plugin é pequeno, sem dependências e escrito em 
 ```bash
 git clone https://github.com/edsonos/opencode-models-panel.git
 cd opencode-models-panel
-node tests/run-tests.js    # 109 testes do núcleo (inclui verificação automática de free tier, filtro de provedor tri-estado, modelos locais do Ollama e render da interface)
+node tests/run-tests.js    # 113 testes do núcleo (inclui verificação automática de free tier, filtro de provedor em tags, modelos locais do Ollama e render da interface)
 node tests/smoke.js        # revisão com o cache local real (opcional)
 ```
 

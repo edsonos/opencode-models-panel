@@ -2,18 +2,18 @@
 
 **[English](README.md)** | [Português (Brasil)](README.pt-BR.md)
 
-**Current version: 1.9.0** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
+**Current version: 1.10.0** — [all releases](https://github.com/edsonos/opencode-models-panel/releases)
 
 A sidebar panel for **OpenCode Desktop** that lets you browse, compare and pick the AI models **you can actually use** — the ones in your own OpenCode connected catalog — enriched with public pricing, context window, capabilities and benchmark data.
 
 ![Models panel in English](docs/screenshots/en-list.png)
 
-![Version](https://img.shields.io/badge/version-1.9.0-8a5cf6)
+![Version](https://img.shields.io/badge/version-1.10.0-8a5cf6)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
-![Tests](https://img.shields.io/badge/tests-109%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-113%20passing-brightgreen)
 ![Contract](https://img.shields.io/badge/GUI%20contract-1.22%2B-8a5cf6)
 
 ## Why
@@ -31,7 +31,7 @@ And it answers those questions **only for models you can actually use**: the pan
 - **Sidebar entry + panel** — click **Models** in the sidebar (also in the `+` menu and the command palette). No commands required. On the new-conversation screen (no session routed yet, where panels cannot open) the same content opens in a modal dialog instead.
 - **Your catalog only** — the list comes from your OpenCode server (`/api/model`), exactly like the app's own model picker. Artificial Analysis, LMArena, OpenRouter and models.dev never add models, they only enrich the ones you have.
 - **Clear categories** — tabs for **New / All / Free / Pay per use / Subscription-plan / Connected / Favorites / Local** (tabs that run out of models disappear from the bar), with badges for `NEW` (releases from the last 15 days), `FREE`, `PAY PER USE`, `SUBSCRIPTION/PLAN`, `ROUTER · VARIABLE PRICE`, `LOCAL` and `EMBEDDING`.
-- **Three-state provider filter** — each click on a provider cycles **only it → all except it → neutral**. The exclusion cuts the current list combined with search, minimum context, tools and vision; with an exclusion active, the selector reads "**All except X**" with an orange ✕ and the menu row gets an "excluded" badge — you cannot forget who is out. Like the other filters, the state persists across sessions.
+- **Provider filter with tags** — each click in the **Provider** menu includes or excludes a provider, and every choice becomes a **tag** visible beside the dropdown: inclusions narrow the list, **red** tags hide; click a tag to flip its mode and ✕ to remove it — as many as you want, mixed however you want (e.g. only OpenRouter, or OpenRouter minus Google). The filtering cuts the current list combined with search, minimum context, tools and vision; the **Filters** button counts what is active and the state persists across sessions.
 - **Local Ollama models** — on panel open and on **Update data**, the plugin queries your local Ollama (`http://localhost:11434`, via `/api/tags` and `/api/show`). Installed models appear in the **Local** tab — kept apart from the main list, which stays catalog-only — with a `LOCAL` badge, **US$ 0** cost and a privacy note (they run on your machine; nothing leaves the computer), plus the real context and tool support straight from Ollama. Variants of the same model with different context windows (e.g. `bonsai-2.5:27b` and `:27b-32k`) are **one item** with the variants listed; embedding models (e.g. `qwen3-embedding`) come in with an `EMBEDDING` badge, never as chat. Rankings are enriched by matching the base name against the same benchmark sources (exact keys, like the rest of the panel); without a match the card says "**no ranking data**" — no score is ever invented. With no Ollama running, nothing changes and no error appears.
 - **One card per model family** — the same model offered free and paid, or across several providers (OpenRouter, OpenCode, NVIDIA…), becomes a single card with an **Offers** selector: price, limits, id and score always follow the chosen offer. A free model shows its limits in the side box and the zero price quietly in the card's footer.
 - **Genuinely free (free tier)** — besides the catalog's zero price, a reviewed manual rule (`plugin/manual/freeConfig.js`) marks as `FREE` the models that are free on the provider's free tier: **all NVIDIA NIM models** (trial by rate limit) and the explicit **Google AI Studio** list (Flash, Flash-Lite, Helium, Hydrogen, Gemma…), each with a note about its limits. The listed price stays visible as the paid API reference. **Automatic verification**: once a day (and on **Update data**) the rules are cross-checked against two public lists ([Free-LLM](https://github.com/nejib1/Free-LLM) and [awesome-free-ai-coding](https://github.com/mvalentsev/awesome-free-ai-coding), both MIT); only what changed is confirmed using your keys (`GOOGLE_AI_STUDIO_API_KEY` / `NVIDIA_API_KEY` — a real 1-token call per candidate proves the free tier; on NVIDIA the `/v1/models` list only discards models already gone from the API; a non-chat candidate is proven via an embeddings call or, without proof, assumed free — a labeled assumption that never becomes an adjustment), and a confirmed change is saved as a local adjustment in the cache — `freeConfig.js` is never rewritten. A model only counts as "left" if the source listed it on the previous check (the lists are curated), and anything already confirmed once is never probed again while nothing changed. Without a key or on an inconclusive answer the current rule is kept and the **Update data** button gets a blinking warning dot — which disappears as soon as the confirmation completes.
@@ -48,7 +48,7 @@ And it answers those questions **only for models you can actually use**: the pan
 - **Details view** — price tiers, cache pricing, context/output with sources, capabilities, reasoning variants, raw benchmark rows and the exact name each source was matched against.
 - **Use this model** — with a confirmation dialog, switches the active session's composer to the chosen model (and reasoning variant).
 - **Bilingual UI** — English and Portuguese (Brazil), switchable in the header; number formatting follows the language too.
-- **Fast + offline-friendly** — a local cache opens instantly; sources refresh at most once a day (or on demand via **Update data**); if a source is down, the last good cache is kept and the panel warns you about data age.
+- **Fast + offline-friendly** — a local cache opens instantly; sources refresh at most once a day (or on demand via **Update data**); if a source is down, the last good cache is kept and the panel warns you about data age. The **More details** link beside the date opens the **Data update** screen: the save time, each source's state (with dates) and the report of the last run — the per-source tags left the top of the panel for a leaner header (search across the full width; Profile, Sort, Cost scenario, Filters, Criteria and Provider with its tags on a single auto-wrapping row).
 - **Zero dependencies**, no telemetry, no scraping, no logins.
 
 ## Screenshots
@@ -140,7 +140,7 @@ Turn the plugin off in **Settings › Plugins**, or remove the entry from the `p
 ## Development
 
 ```bash
-node tests/run-tests.js   # 109 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, automatic free tier verification, three-state provider filter, local Ollama models, UI render, i18n defaults)
+node tests/run-tests.js   # 113 unit tests (classification, pricing, limits/fit, evidence confidence, ranking, cache, sources, automatic free tier verification, tag-based provider filter, local Ollama models, UI render, i18n defaults)
 node tests/smoke.js       # full review over your real local cache: all profiles × sorts × scenarios
 ```
 

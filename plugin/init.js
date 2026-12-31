@@ -659,6 +659,10 @@ module.exports = plugin.defineWindow((ctx) => {
       refreshSecretStatus().then(() => changed.Fire());
       changed.Fire();
     },
+    openUpdate: () => {
+      state.screen = "atualizacao";
+      changed.Fire();
+    },
     back: () => {
       state.screen = "lista";
       changed.Fire();
