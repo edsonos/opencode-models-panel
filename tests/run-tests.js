@@ -21,6 +21,7 @@ const freeverify = require(path.join(root, "core", "freeverify.js"));
 const fv = freeverify;
 const limits = require(path.join(root, "core", "limits.js"));
 const evidence = require(path.join(root, "core", "evidence.js"));
+const health = require(path.join(root, "core", "health.js"));
 const i18n = require(path.join(root, "core", "i18n.js"));
 const uiMod = require(path.join(root, "ui.js"));
 const fill = i18n.fill;
@@ -1496,8 +1497,8 @@ test("interface: aba Novos filtra os lançamentos recentes, selo NOVO no cartão
     eq(opt.label, S.sorts.recente.label, "o rótulo da opção deveria vir do i18n");
     eq(
       JSON.stringify(opened.data.options.map((o) => o.value)),
-      JSON.stringify(["recomendado", "desempenho", "custo-beneficio", "custo", "recente", "contexto", "velocidade"]),
-      "a opção Mais recente deveria vir entre Menor custo e Contexto"
+      JSON.stringify(["recomendado", "desempenho", "custo-beneficio", "custo", "recente", "contexto", "velocidade", "tempo-resposta"]),
+      "a opção Mais recente deveria vir entre Menor custo e Contexto, e Tempo de resposta por último"
     );
   }
 });
@@ -2675,7 +2676,7 @@ test("interface: topo do card traz só NOVO, GRATUITO e ofertas — sem CONECTAD
     const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: S }));
     const badgeRows = allNodes(tree).filter((n) => n.props && n.props.key === "badges");
     assert(badgeRows.length > 0, "deveria haver linha de selos no topo dos cartões");
-    const allowed = new Set([S.card.newBadge, S.classify.free, S.card.localBadge, S.card.embeddingBadge, S.card.offerCount, S.card.alsoFree, S.card.alsoPaid, S.card.alsoPlan]);
+    const allowed = new Set([S.health.fast, S.health.operational, S.health.slow, S.health.degraded, S.health.noData, S.card.newBadge, S.classify.free, S.card.localBadge, S.card.embeddingBadge, S.card.offerCount, S.card.alsoFree, S.card.alsoPaid, S.card.alsoPlan]);
     for (const row of badgeRows) {
       for (const child of row.children || []) {
         if (child && child.type === "badge" && child.props && typeof child.props.text === "string") {
@@ -3071,6 +3072,151 @@ function fvRun(plan, over) {
 function fvView(cache) {
   return catalog.buildViewModel({ cache: cache, manual: Object.assign({}, manual, { freeConfig: FV_FREE_CONFIG }), now: FV_NOW });
 }
+
+// ---------------------------------------------------------------------------
+// 17. Selo de saúde/resposta (dado público de janela curta, sem sonda ativa)
+// ---------------------------------------------------------------------------
+
+function okResp(json, status) {
+  return { ok: true, status: status || 200, json: json };
+}
+
+function errResp(status) {
+  return { ok: false, status: status, json: null };
+}
+
+const OR_EP = (status, up5, ttftP50, name) => ({
+  name: name || "Prov | model",
+  provider_name: name || "Prov",
+  status: status,
+  uptime_last_5m: up5,
+  uptime_last_30m: up5,
+  latency_last_30m: ttftP50 == null ? null : { p50: ttftP50, p75: ttftP50 * 1.2, p90: ttftP50 * 2, p99: ttftP50 * 3 },
+});
+
+test("saúde: OpenRouter classifica pela mediana dos endpoints operacionais, não pelo pior", () => {
+  // 5 operacionais + 1 degradado: NÃO vira vermelho; mediana dos operacionais = 1200 ms.
+  const eps = [OR_EP(0, 100, 900), OR_EP(0, 100, 1100), OR_EP(0, 100, 1200), OR_EP(0, 100, 1300), OR_EP(0, 100, 1500), OR_EP(-2, 40, 9000)];
+  const r = health.classifyOpenRouter(eps, { hasKey: true, reasoning: false });
+  eq(r.level, "fast", "um endpoint degradado entre cinco bons não pinta o cartão de vermelho");
+  near(r.ttftMs, 1200, 1, "hover usa a mediana dos operacionais");
+  near(r.uptime, 100, 0.01, "uptime geral é a mediana de todos os endpoints");
+  // Mesmo conjunto, modelo de raciocínio: limite 3 s → continua rápido até 3 s.
+  const reas = health.classifyOpenRouter([OR_EP(0, 100, 2500), OR_EP(0, 100, 2700)], { hasKey: true, reasoning: true });
+  eq(reas.level, "fast", "raciocínio tem limite de 3 s");
+  eq(health.classifyOpenRouter([OR_EP(0, 100, 3200)], { hasKey: true, reasoning: true }).level, "slow", "raciocínio acima de 3 s é lento");
+  eq(health.classifyOpenRouter([OR_EP(0, 100, 1800)], { hasKey: true, reasoning: false }).level, "slow", "modelo comum acima de 1,5 s é lento");
+  // Vermelho só se TODOS degradados ou uptime geral < 95%.
+  eq(health.classifyOpenRouter([OR_EP(-2, 40, null), OR_EP(-5, 60, null)], { hasKey: true }).level, "degraded", "todos degradados → vermelho");
+  eq(health.classifyOpenRouter([OR_EP(0, 90, 800), OR_EP(0, 92, 900)], { hasKey: true }).level, "degraded", "uptime geral abaixo de 95% → vermelho");
+});
+
+test("saúde: sem chave OpenRouter nunca diz 'Resposta rápida', só 'Operacional'", () => {
+  const good = health.classifyOpenRouter([OR_EP(0, 100, null), OR_EP(0, 99.8, null)], { hasKey: false });
+  eq(good.level, "operational", "sem latência medida o verde é Operacional");
+  eq(good.noTtftReason, "no-key", "hover declara que falta tempo de resposta sem chave");
+  eq(good.ttftMs, null, "nenhum TTFT inventado");
+  eq(health.classifyOpenRouter([OR_EP(0, 97, null)], { hasKey: false }).level, "slow", "uptime 95–99% sem chave é amarelo");
+  eq(health.classifyOpenRouter([OR_EP(0, 93, null)], { hasKey: false }).level, "degraded", "uptime <95% é vermelho");
+  eq(health.classifyOpenRouter([OR_EP(0, null, null)], { hasKey: false }).level, "nodata", "sem uptime nem TTFT → Sem dados");
+});
+
+test("saúde: OpenCode usa status e mediana de 5 min; stale não finge ser atual", () => {
+  const payload = {
+    stale: false,
+    components: [
+      { service: "free", status: "operational", breakdown: [
+        { id: "deepseek-v4.1-flash-free", status: "operational", speed: { ttft: 2200, tps: 242 } },
+        { id: "iceman-free", status: "degraded", reason: "upstream", speed: { ttft: 3908, tps: 90 } },
+      ] },
+    ],
+  };
+  const a = health.classifyOpenCode(payload, "deepseek-v4.1-flash-free", false);
+  eq(a.level, "slow", "TTFT 2,2 s > 1,5 s → lenta");
+  eq(a.ttftMs, 2200);
+  eq(a.uptime, null, "OpenCode não publica uptime percentual");
+  eq(health.classifyOpenCode(payload, "iceman-free", false).level, "degraded", "breakdown degradado → vermelho");
+  eq(health.classifyOpenCode(payload, "crux-alpha-free", false), null, "modelo ausente do breakdown → Sem dados");
+  eq(health.classifyOpenCode(Object.assign({}, payload, { stale: true }), "deepseek-v4.1-flash-free", false), null, "feed stale → Sem dados");
+});
+
+test("saúde: selo e hover no cartão são bilíngues, sem citar a fonte", () => {
+  const cache = makeCache({
+    health: {
+      schema: 1,
+      fetchedAt: Date.now(),
+      byKey: {
+        "openrouter/acme/alpha-um": { level: "fast", ttftMs: 900, uptime: 99.9, hasKey: true, noTtftReason: null, fetchedAt: Date.now() },
+        "openrouter/beta/beta-dois": { level: "slow", ttftMs: 4200, uptime: 98, hasKey: true, noTtftReason: null, fetchedAt: Date.now() },
+        "openrouter/gratis/modelo-gratis:free": { level: "operational", ttftMs: null, uptime: 100, hasKey: false, noTtftReason: "no-key", fetchedAt: Date.now() },
+      },
+      meta: { hasKey: false },
+    },
+  });
+  const view = catalog.buildViewModel({ cache: cache, manual: manual, now: Date.now() });
+  for (const S of [i18n.PT, i18n.EN]) {
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: S }));
+    const badges = allNodes(tree).filter((n) => n.type === "badge" && n.props && n.props.key === "b-health");
+    assert(badges.length >= 3, "cada cartão deveria ter um único selo de saúde");
+    const byText = new Map(badges.map((b) => [b.props.text, b.props.help]));
+    assert(byText.has(S.health.fast), "selo verde com TTFT medido é Resposta rápida / Fast response");
+    assert(byText.has(S.health.slow), "selo amarelo");
+    assert(byText.has(S.health.operational), "sem chave o verde é Operacional / Operational");
+    assert(!byText.has(S.health.fast) || byText.get(S.health.operational) !== byText.get(S.health.fast), "sem chave não mostra Resposta rápida");
+    const hoverOp = byText.get(S.health.operational);
+    assert(hoverOp.indexOf(S.health.noTtftKey) >= 0, "hover sem chave declara o que falta");
+    assert(hoverOp.indexOf("OpenRouter") < 0 && hoverOp.indexOf("OpenCode") < 0, "hover não cita a fonte");
+    assert(hoverOp.indexOf("100%") >= 0, "hover traz uptime");
+    for (const t of byText.values()) assert(t.indexOf("OpenRouter") < 0 && t.indexOf("OpenCode") < 0, "nenhum hover cita a fonte");
+  }
+});
+
+test("saúde: ordenação 'Tempo de resposta' separa faixas, desempata e não mexe na recomendação", () => {
+  const h = (level, ttftMs, uptime) => ({ level: level, ttftMs: ttftMs, uptime: uptime, hasKey: true, noTtftReason: null, fetchedAt: Date.now(), failed: false });
+  const models = [
+    { key: "a", name: "Verde lento", health: h("fast", 1400, 100) },
+    { key: "b", name: "Verde rápido", health: h("fast", 400, 99) },
+    { key: "c", name: "Verde sem TTFT", health: h("operational", null, 100) },
+    { key: "d", name: "Amarelo", health: h("slow", 2200, 97) },
+    { key: "e", name: "Degradado pior", health: h("degraded", null, 80) },
+    { key: "f", name: "Degradado melhor", health: h("degraded", null, 92) },
+    { key: "g", name: "AAA Sem dados", health: null },
+    { key: "z", name: "ZZZ Sem dado no provedor", health: h("nodata", null, null) },
+  ];
+  const cache = makeCache();
+  const evaluation = rank.evaluate(cache.catalog.models, { profileId: "geral", input: 400000, output: 80000, fx: 5.45 });
+  const before = Array.from(evaluation.byKey.entries()).map(([k, v]) => [k, v.recommended]);
+  const sorted = rank.sortModels(models, "tempo-resposta", evaluation).map((m) => m.key);
+  eq(sorted, ["b", "a", "c", "d", "f", "e", "g", "z"], "verde(TTFT asc, depois uptime desc) → amarelo → degradado(uptime desc) → sem dados(alfabética)");
+  const after = Array.from(evaluation.byKey.entries()).map(([k, v]) => [k, v.recommended]);
+  eq(after, before, "saúde não entra na nota nem na recomendação");
+  const sameWithoutHealth = models.map((m) => Object.assign({}, m, { health: null }));
+  eq(rank.sortModels(models, "velocidade", evaluation).map((m) => m.key), rank.sortModels(sameWithoutHealth, "velocidade", evaluation).map((m) => m.key), "outras ordenações não mudam com saúde");
+  eq(i18n.PT.sorts.velocidade.label, "Velocidade (benchmark)");
+  eq(i18n.EN.sorts.velocidade.label, "Speed (benchmark)");
+  eq(rank.getSort("velocidade").id, "velocidade", "id interno preservado");
+});
+
+test("saúde: resolve alias ~latest só para alvo concreto publicado pelo OpenRouter", () => {
+  const orById = {
+    "~openai/gpt-astra-latest": { alias: { slug: "openai/gpt-6.3-astra" } },
+    "openai/gpt-6.3-astra": {},
+    "~google/gemini-neon-latest": { alias: { slug: "google/gemini-4-neon" } },
+    "google/gemini-4-neon": { alias: { slug: "google/gemini-neon" } }, // alvo ainda é alias
+    "~sem-alvo-latest": {},
+    "~alvo-fora-latest": { alias: { slug: "fora/modelo" } },
+    "~alvo-invalido-latest": { alias: { slug: "nao-eh-slug" } },
+    "~self-latest": { alias: { slug: "~self-latest" } },
+  };
+  const mk = (id) => ({ key: "openrouter/" + id, providerId: "openrouter", id: id });
+  eq(health.resolveOpenRouterTarget(mk("~openai/gpt-astra-latest"), orById), "openai/gpt-6.3-astra", "alias com alvo concreto no catálogo resolve");
+  eq(health.resolveOpenRouterTarget(mk("~google/gemini-neon-latest"), orById), null, "alvo que é outro alias não é aceito");
+  eq(health.resolveOpenRouterTarget(mk("~sem-alvo-latest"), orById), null, "sem alvo publicado não chuta");
+  eq(health.resolveOpenRouterTarget(mk("~alvo-fora-latest"), orById), null, "alvo ausente do catálogo não é aceito");
+  eq(health.resolveOpenRouterTarget(mk("~alvo-invalido-latest"), orById), null, "slug inválido não é aceito");
+  eq(health.resolveOpenRouterTarget(mk("~self-latest"), orById), null, "alvo igual ao alias não é aceito");
+  eq(health.resolveOpenRouterTarget(mk("openai/gpt-6.3-astra"), orById), null, "modelo concreto não passa por resolução");
+});
 
 async function runTestsAsync() {
   await testAsync("LMArena: busca paginada usa /filter e mapeia campos de Elo e de score", lmArenaFetchTest);
@@ -3712,6 +3858,290 @@ async function runTestsAsync() {
     const reopenedAt = openedAt + 25 * 3600 * 1000;
     eq(fv.viewState(st, reopenedAt).stale, true, "na próxima abertura o prazo venceu");
     eq(fv.isDue(st, reopenedAt, false, true), true, "a conferência automática dispara na abertura seguinte");
+  });
+
+  function healthModels(list) {
+    return list.map((x) => ({ key: x[0] + "/" + x[1], providerId: x[0], id: x[1], capabilities: { reasoning: !!x[2] } }));
+  }
+  function healthHttp(map) {
+    const calls = [];
+    return {
+      calls: calls,
+      FetchAsync: async (req) => {
+        calls.push(req);
+        const h = map[req.url] || map["*"];
+        if (typeof h === "function") return h(req);
+        return h || errResp(404);
+      },
+    };
+  }
+  const OC_PAYLOAD = {
+    stale: false,
+    components: [{ service: "free", status: "operational", breakdown: [{ id: "deepseek-v4.1-flash-free", status: "operational", speed: { ttft: 900, tps: 240 } }] }],
+  };
+  const OR_KEY = "sk-teste-SEGREDO-NAO-GRAVAR-123";
+
+  await testAsync("saúde: busca visível com chave usa GET por modelo e nunca grava a chave", async () => {
+    const models = healthModels([
+      ["openrouter", "acme/alpha-um", true],
+      ["opencode", "deepseek-v4.1-flash-free", false],
+      ["nvidia", "qwen/qwen4-35b-a3b", false],
+      ["google", "gemini-x", false],
+    ]);
+    const http = healthHttp({
+      "https://openrouter.ai/api/v1/models/acme/alpha-um/endpoints": okResp({ data: { endpoints: [OR_EP(0, 100, 900), OR_EP(0, 99.9, 1100)] } }),
+      [health.OPENCODE_STATUS_URL]: okResp(OC_PAYLOAD),
+    });
+    const res = await health.run({
+      http: http,
+      getSecret: async () => OR_KEY,
+      cache: { health: null },
+      mode: "visible",
+      keys: models.map((m) => m.key),
+      models: models,
+      now: () => 1798750000000,
+    });
+    eq(http.calls.length, 2, "só 1 GET OpenRouter + 1 GET OpenCode; NVIDIA/Google não geram requisição");
+    const orCall = http.calls.find((c) => c.url.indexOf("openrouter.ai") >= 0);
+    const ocCall = http.calls.find((c) => c.url.indexOf("status.opencode.ai") >= 0);
+    assert(String(orCall.headers.Authorization).indexOf(OR_KEY) >= 0, "chave vai só no header do GET autenticado");
+    assert(!ocCall.headers.Authorization, "status público do OpenCode não recebe chave");
+    assert(JSON.stringify(res.state).indexOf(OR_KEY) < 0, "chave nunca entra no cache de saúde");
+    eq(res.state.byKey["openrouter/acme/alpha-um"].level, "fast", "mediana 1000 ms em modelo de raciocínio → rápida");
+    eq(res.state.byKey["opencode/deepseek-v4.1-flash-free"].level, "fast", "OpenCode 900 ms → rápida");
+    assert(!res.state.byKey["nvidia/qwen/qwen4-35b-a3b"], "NVIDIA sem fonte não recebe entry");
+    const view = catalog.buildViewModel({ cache: makeCache({ health: res.state }), manual: manual, now: 1798750000000 });
+    eq(view.byKey.get("openrouter/acme/alpha-um").health.level, "fast", "selo aparece no cartão do catálogo");
+    assert(view.byKey.get("nvidia/qwen/qwen4-35b-a3b") == null, "NVIDIA fora do catálogo sintético");
+  });
+
+  await testAsync("saúde: sem chave o selo é Operacional e o hover declara o que falta", async () => {
+    const models = healthModels([["openrouter", "acme/alpha-um", false]]);
+    const http = healthHttp({
+      "https://openrouter.ai/api/v1/models/acme/alpha-um/endpoints": okResp({ data: { endpoints: [OR_EP(0, 100, null), OR_EP(0, 99.5, null)] } }),
+    });
+    const res = await health.run({
+      http: http,
+      getSecret: async () => null,
+      cache: { health: null },
+      mode: "visible",
+      keys: models.map((m) => m.key),
+      models: models,
+      now: () => 1798750000000,
+    });
+    const entry = res.state.byKey["openrouter/acme/alpha-um"];
+    eq(entry.level, "operational", "sem chave nunca é Resposta rápida");
+    eq(entry.noTtftReason, "no-key");
+    eq(entry.ttftMs, null);
+    const view = catalog.buildViewModel({ cache: makeCache({ health: res.state }), manual: manual, now: 1798750000000 });
+    for (const S of [i18n.PT, i18n.EN]) {
+      const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: S }));
+      const badges = allNodes(tree).filter((n) => n.type === "badge" && n.props && n.props.key === "b-health");
+      assert(badges.length > 0, "selo deveria existir");
+      const badge = badges.find((b) => b.props.text === S.health.operational);
+      assert(badge, "verde sem chave diz Operacional / Operational");
+      assert(badge.props.help.indexOf(S.health.noTtftKey) >= 0, "hover declara que o tempo de resposta não está disponível sem chave");
+      assert(badge.props.help.indexOf("99.8%") >= 0, "hover mostra a uptime mediana");
+    }
+  });
+
+  await testAsync("saúde: fonte fora do ar invalida o cache e mostra Sem dados", async () => {
+    const now0 = 1798750000000;
+    const models = healthModels([["openrouter", "acme/alpha-um", false]]);
+    const cached = {
+      schema: 1,
+      fetchedAt: now0 - 20 * 60 * 1000,
+      byKey: {
+        "openrouter/acme/alpha-um": { level: "fast", ttftMs: 700, uptime: 100, hasKey: true, noTtftReason: null, fetchedAt: now0 - 20 * 60 * 1000 },
+      },
+      meta: { status: "ok" },
+    };
+    // Antes da busca: o selo em cache continua visível (não fica cinza só por abrir depois de um tempo).
+    const viewBefore = catalog.buildViewModel({ cache: makeCache({ health: cached }), manual: manual, now: now0 });
+    eq(viewBefore.byKey.get("openrouter/acme/alpha-um").health.level, "fast", "cache antigo aparece enquanto o dado novo não chega");
+    const http = healthHttp({
+      "https://openrouter.ai/api/v1/models/acme/alpha-um/endpoints": () => errResp(500),
+    });
+    const res = await health.run({
+      http: http,
+      getSecret: async () => OR_KEY,
+      cache: { health: cached },
+      mode: "visible",
+      keys: models.map((m) => m.key),
+      models: models,
+      now: () => now0,
+    });
+    eq(res.state.byKey["openrouter/acme/alpha-um"], undefined, "busca falhou: entry antiga é removida, não finge ser atual");
+    eq(res.state.meta.status, "error");
+    const viewAfter = catalog.buildViewModel({ cache: makeCache({ health: res.state }), manual: manual, now: now0 });
+    for (const S of [i18n.PT, i18n.EN]) {
+      const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(viewAfter, "lista", { strings: S }));
+      const badge = allNodes(tree).find((n) => n.type === "badge" && n.props && n.props.key === "b-health");
+      eq(badge.props.text, S.health.noData, "falha da fonte → Sem dados / No data");
+    }
+  });
+
+  await testAsync("saúde: rastreio geral usa ZDR (1 GET) + reserva por modelo e cacheia por 15 min", async () => {
+    const now0 = 1798750000000;
+    const models = healthModels([
+      ["openrouter", "acme/alpha-um", false],
+      ["openrouter", "beta/beta-dois", false],
+    ]);
+    const keys = models.map((m) => m.key);
+    const http = healthHttp({
+      [health.ZDR_URL]: okResp({ data: [{ model_id: "acme/alpha-um", status: 0, uptime_last_5m: 100, latency_last_30m: { p50: 800 } }] }),
+      "https://openrouter.ai/api/v1/models/beta/beta-dois/endpoints": okResp({ data: { endpoints: [OR_EP(0, 100, 3000)] } }),
+    });
+    const opts = { http: http, getSecret: async () => OR_KEY, cache: { health: null }, mode: "sweep", keys: keys, models: models, now: () => now0 };
+    const r1 = await health.run(opts);
+    eq(r1.counts.zdr, 1, "uma chamada ao ZDR");
+    eq(r1.counts.fallback, 1, "só o modelo ausente do ZDR vai ao endpoint por modelo");
+    eq(r1.counts.requests, 2, "2 GETs no rastreio geral em vez de 2 por modelo + ZDR");
+    eq(r1.state.byKey["openrouter/acme/alpha-um"].level, "fast", "ZDR com chave traz p50=800 ms");
+    eq(r1.state.byKey["openrouter/beta/beta-dois"].level, "slow", "reserva traz p50=3000 ms");
+    // Segundo rastreio dentro da janela de 15 min: zero requisições.
+    const before = http.calls.length;
+    opts.cache = { health: r1.state };
+    opts.now = () => now0 + 10 * 60 * 1000;
+    const r2 = await health.run(opts);
+    eq(r2.skipped, true, "cache de rastreio de 15 min evita refetch");
+    eq(http.calls.length, before, "zero GETs no cache de 15 min");
+    // Depois de 15 min: refetch.
+    opts.now = () => now0 + 16 * 60 * 1000;
+    const r3 = await health.run(opts);
+    eq(r3.skipped, undefined, "vencido após 15 min");
+    eq(http.calls.length, before + 2, "refetch após a janela");
+  });
+
+  await testAsync("saúde: 429 para o rastreio e deixa os não buscados como Sem dados", async () => {
+    const models = healthModels([["openrouter", "acme/alpha-um", false], ["openrouter", "beta/beta-dois", false]]);
+    const http = healthHttp({
+      [health.ZDR_URL]: () => errResp(429),
+      "*": () => {
+        throw new Error("não deveria tentar reserva após 429");
+      },
+    });
+    const res = await health.run({
+      http: http,
+      getSecret: async () => OR_KEY,
+      cache: { health: null },
+      mode: "sweep",
+      keys: models.map((m) => m.key),
+      models: models,
+      now: () => 1798750000000,
+    });
+    eq(res.rateLimited, true);
+    eq(http.calls.length, 1, "429 para imediatamente, sem tentar reserva");
+    eq(Object.keys(res.state.byKey).length, 0, "não buscados ficam Sem dados");
+  });
+
+  await testAsync("saúde: NVIDIA, Google e Ollama não geram nenhuma requisição", async () => {
+    const models = healthModels([["nvidia", "qwen/qwen4-35b-a3b", false], ["google", "gemini-x", false], ["ollama", "qwen3-local", false]]);
+    const http = healthHttp({ "*": () => errResp(500) });
+    const res = await health.run({
+      http: http,
+      getSecret: async () => OR_KEY,
+      cache: { health: null },
+      mode: "visible",
+      keys: models.map((m) => m.key),
+      models: models,
+      now: () => 1798750000000,
+    });
+    eq(http.calls.length, 0, "zero requisições para provedores sem fonte");
+    eq(res.changed, false);
+    const nvCache = makeCache();
+    nvCache.catalog.models.push(sources.trimCatalogModel({ id: "qwen/qwen4-35b-a3b", providerID: "nvidia", name: "Qwen 4 35B A3B" }));
+    const view = catalog.buildViewModel({ cache: nvCache, manual: manual, now: 1798750000000 });
+    for (const S of [i18n.PT, i18n.EN]) {
+      const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: S }));
+      const badges = allNodes(tree).filter((n) => n.type === "badge" && n.props && n.props.key === "b-health" && n.props.text === S.health.noData);
+      assert(badges.length > 0, "NVIDIA aparece como Sem dados / No data sem estimativa");
+    }
+  });
+
+  await testAsync("saúde: alias ~latest consulta o modelo concreto e presume a saúde dele no selo", async () => {
+    const aliasId = "~openai/gpt-astra-latest";
+    const targetId = "openai/gpt-6.3-astra";
+    const models = healthModels([["openrouter", aliasId, true]]);
+    const orById = {
+      [aliasId]: { alias: { slug: targetId }, reasoning: true },
+      [targetId]: { reasoning: true },
+    };
+    const http = healthHttp({
+      ["https://openrouter.ai/api/v1/models/" + targetId + "/endpoints"]: okResp({ data: { endpoints: [OR_EP(0, 100, 700), OR_EP(0, 99.9, 900)] } }),
+      // O alias diretamente não tem endpoints (o que causava "Sem dados").
+      ["https://openrouter.ai/api/v1/models/" + aliasId + "/endpoints"]: okResp({ data: { endpoints: [] } }),
+    });
+    const res = await health.run({
+      http: http,
+      getSecret: async () => OR_KEY,
+      cache: { health: null },
+      orById: orById,
+      mode: "visible",
+      keys: models.map((m) => m.key),
+      models: models,
+      now: () => 1798750000000,
+    });
+    eq(http.calls.length, 1, "um único GET, para o alvo concreto");
+    eq(http.calls[0].url, "https://openrouter.ai/api/v1/models/" + targetId + "/endpoints", "consulta o alvo, não o alias");
+    eq(res.state.byKey["openrouter/" + aliasId].level, "fast", "selo do cartão usa a saúde do alvo (800 ms em raciocínio)");
+    eq(res.state.byKey["openrouter/" + aliasId].ttftMs, 800);
+    const c = makeCache({ health: res.state });
+    c.catalog.models.push(sources.trimCatalogModel({ id: aliasId, providerID: "openrouter", name: "GPT Astra Latest" }));
+    const view = catalog.buildViewModel({ cache: c, manual: manual, now: 1798750000000 });
+    for (const S of [i18n.PT, i18n.EN]) {
+      const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(view, "lista", { strings: S }));
+      const badge = allNodes(tree).find((n) => n.type === "badge" && n.props && n.props.key === "b-health" && n.props.text === S.health.fast);
+      assert(badge, "cartão do alias mostra Resposta rápida / Fast response");
+      assert(badge.props.help.indexOf("800 ms") >= 0, "hover do alias mostra o TTFT do alvo");
+    }
+  });
+
+  await testAsync("saúde: aliases do mesmo alvo e rastreio geral por ZDR não duplicam GETs", async () => {
+    const a1 = "~deepseek/deepseek-flash-latest";
+    const a2 = "~deepseek/deepseek-flash-latest:tee";
+    const target = "deepseek/deepseek-v4.1-flash-1214";
+    const models = healthModels([["openrouter", a1, true], ["openrouter", a2, true]]);
+    const orById = { [a1]: { alias: { slug: target } }, [a2]: { alias: { slug: target } }, [target]: { reasoning: true } };
+    const opts = {
+      http: healthHttp({ ["https://openrouter.ai/api/v1/models/" + target + "/endpoints"]: okResp({ data: { endpoints: [OR_EP(0, 100, 1200)] } }) }),
+      getSecret: async () => OR_KEY,
+      cache: { health: null },
+      orById: orById,
+      keys: models.map((m) => m.key),
+      models: models,
+      now: () => 1798750000000,
+    };
+    const vis = await health.run(Object.assign({}, opts, { mode: "visible" }));
+    eq(opts.http.calls.length, 1, "dois aliases do mesmo alvo → 1 GET");
+    eq(vis.state.byKey["openrouter/" + a1].ttftMs, 1200);
+    eq(vis.state.byKey["openrouter/" + a2].ttftMs, 1200);
+    const sweepHttp = healthHttp({
+      [health.ZDR_URL]: okResp({ data: [{ model_id: target, status: 0, uptime_last_5m: 100, latency_last_30m: { p50: 1200 } }] }),
+    });
+    const sweep = await health.run(Object.assign({}, opts, { http: sweepHttp, mode: "sweep" }));
+    eq(sweep.counts.zdr, 1, "rastreio geral usa 1 GET ao ZDR");
+    eq(sweep.counts.fallback, 0, "alvo presente no ZDR dispensa reserva");
+    eq(sweep.state.byKey["openrouter/" + a1].level, "fast");
+    eq(sweep.state.byKey["openrouter/" + a2].level, "fast");
+  });
+
+  await testAsync("saúde: alias sem alvo confiável fica Sem dados sem nenhuma requisição", async () => {
+    const aliasId = "~google/gemini-misterio-latest";
+    const models = healthModels([["openrouter", aliasId, false]]);
+    const http = healthHttp({ "*": () => okResp({ data: { endpoints: [OR_EP(0, 100, 500)] } }) });
+    const res = await health.run({
+      http: http,
+      getSecret: async () => OR_KEY,
+      cache: { health: null },
+      orById: { [aliasId]: { alias: { slug: "google/nao-catalogado" } } },
+      mode: "visible",
+      keys: models.map((m) => m.key),
+      models: models,
+      now: () => 1798750000000,
+    });
+    eq(http.calls.length, 0, "sem alvo verificável no catálogo, nenhum GET é enviado");
+    eq(res.state.byKey["openrouter/" + aliasId], undefined, "sem dado inventado");
   });
 }
 

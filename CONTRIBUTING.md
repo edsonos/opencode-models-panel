@@ -7,7 +7,7 @@ Obrigado pelo interesse! Este plugin é pequeno, sem dependências e escrito em 
 ```bash
 git clone https://github.com/edsonos/opencode-models-panel.git
 cd opencode-models-panel
-node tests/run-tests.js    # 135 testes do núcleo (inclui verificação automática de free tier, filtro de provedor em tags, modelos locais do Ollama e render da interface)
+node tests/run-tests.js    # 150 testes do núcleo (inclui verificação automática de free tier, filtro de provedor em tags, modelos locais do Ollama, selo de resposta e render da interface)
 node tests/smoke.js        # revisão com o cache local real (opcional)
 ```
 
@@ -15,7 +15,7 @@ O plugin em si roda dentro do OpenCode Desktop (contrato de GUI 1.22+). Aponte a
 
 ## Onde mexer
 
-- `plugin/core/` — toda a lógica (classificação, preços, ranking, fontes, catálogo). Sem UI, sem rede acoplada: fácil de testar.
+- `plugin/core/` — toda a lógica (classificação, preços, ranking, fontes, catálogo e `health.js` para o selo de resposta). Sem UI, sem rede acoplada: fácil de testar.
 - `plugin/ui.js` — telas (lista, detalhes, comparação, ajuda).
 - `plugin/core/i18n.js` — dicionários de idioma. Um novo idioma = um novo objeto de strings (veja `PT` e `EN`).
 - `plugin/manual/` — tabelas curadas (aliases de nomes, provedores de plano, snapshot LMArena).

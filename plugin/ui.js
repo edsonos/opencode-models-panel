@@ -9,6 +9,7 @@ const pricing = require("./core/pricing.js");
 const limits = require("./core/limits.js");
 const rank = require("./core/rank.js");
 const { LM_CATEGORIES } = require("./core/lmarena.js");
+const health = require("./core/health.js");
 const { normText } = require("./core/util.js");
 const { PT, fill } = require("./core/i18n.js");
 
@@ -473,6 +474,30 @@ function renderList(ui, env) {
   // Fronteira sobre as ofertas filtradas (não só as visíveis na aba): o selo não pisca
   // quando o usuário troca a oferta ativa do cartão.
   const frontier = rank.efficientFrontier(base, evaluation);
+
+  // Rastreio geral explícito: ao escolher "Tempo de resposta" ou abrir Favoritos,
+  // a ordenação/lista curta exige dado de TODA a lista filtrada (uma vez por janela de 15 min).
+  if (actions && typeof actions.ensureHealthSweep === "function" && (prefs.sort === "tempo-resposta" || prefs.tab === "favoritos")) {
+    const sweepKeys = [];
+    const seen = new Set();
+    for (const m of sortedTab) {
+      if (!seen.has(m.key)) {
+        seen.add(m.key);
+        sweepKeys.push(m.key);
+      }
+    }
+    for (const fam of shown) {
+      const indexed = familyIndex.get(fam.key);
+      for (const o of (indexed ? indexed.offers : fam.offers)) {
+        if (!seen.has(o.key)) {
+          seen.add(o.key);
+          sweepKeys.push(o.key);
+        }
+      }
+    }
+    actions.ensureHealthSweep(sweepKeys);
+  }
+
   const ctx = {
     scenario: scenario,
     profile: profile,
@@ -667,6 +692,34 @@ function renderList(ui, env) {
     normText(env.searchEditor.Text()),
   ].join("|");
 
+  // Só os cartões visíveis (com pequena margem de rolagem) entram na busca comum;
+  // o restante permanece com o selo do cache ou "Sem dados" até aparecer na tela.
+  const requestVisible = (firstRaw, lastRaw) => {
+    try {
+      if (typeof actions.ensureHealthVisible !== "function") return;
+      const first = Math.max(0, firstRaw - health.VISIBLE_MARGIN);
+      const last = Math.min(shown.length - 1, lastRaw + health.VISIBLE_MARGIN);
+      const keys = [];
+      for (let i = first; i <= last; i++) {
+        const fam = shown[i];
+        if (!fam) continue;
+        const indexed = familyIndex.get(fam.key);
+        for (const o of (indexed ? indexed.offers : fam.offers)) keys.push(o.key);
+      }
+      actions.ensureHealthVisible(keys);
+    } catch (e) {}
+  };
+  if (state.ui["health-init-tag"] !== resetTag) {
+    state.ui["health-init-tag"] = resetTag;
+    requestVisible(0, 4);
+  }
+  const onVisibleRows = (ev) => {
+    try {
+      actions.noteInteraction();
+      requestVisible(ev && ev.first != null ? ev.first : 0, ev && ev.last != null ? ev.last : 0);
+    } catch (e) {}
+  };
+
   const list = ui.virtualList({
     key: "modelos-list|" + resetTag,
     count: shown.length,
@@ -679,6 +732,12 @@ function renderList(ui, env) {
     px: 12,
     pb: 12,
     label: S.reg.panelTitle,
+    onVisibleRows: onVisibleRows,
+    onScroll: () => {
+      try {
+        actions.noteInteraction();
+      } catch (e) {}
+    },
     renderRow: (i) => renderCard(ui, env, shown[i], evaluation, ctx, frontier),
   });
 
@@ -1457,6 +1516,21 @@ function offerLabel(S, o) {
  * e variantes de preço. A oferta ativa é escolhida pelos pills "Ofertas" e fica guardada
  * em state.ui["offer:<família>"]; sem escolha válida, vale a primeira da lista ordenada.
  */
+/** Selo de resposta: só o rótulo no cartão; detalhe (TTFT + uptime, sem fonte) fica no hover. */
+function healthBadgeNode(ui, S, h) {
+  const H = S.health;
+  const level = h && h.level ? h.level : "nodata";
+  const label = level === "fast" ? H.fast : level === "operational" ? H.operational : level === "slow" ? H.slow : level === "degraded" ? H.degraded : H.noData;
+  const variant = level === "fast" || level === "operational" ? "success" : level === "slow" ? "warning" : level === "degraded" ? "danger" : "neutral";
+  let hover = H.noDataDetail;
+  if (level !== "nodata") {
+    const ttft = h.ttftMs != null ? fmt.fmtTtft(h.ttftMs / 1000) : h.noTtftReason === "no-key" ? H.noTtftKey : H.noTtftData;
+    const uptime = h.uptime != null ? String(Math.round(h.uptime * 10) / 10) + "%" : H.noUptime;
+    hover = fill(H.hover, { ttft: ttft, uptime: uptime });
+  }
+  return ui.badge({ key: "b-health", text: label, variant: variant, help: hover });
+}
+
 function renderCard(ui, env, fam, evaluation, ctx, frontier) {
   const S = env.strings;
   const prefs = env.prefs;
@@ -1531,6 +1605,7 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
   // Classificação de preço, encaixe, evidência e fronteira saíram do topo (o restante
   // continua visível no quadro lateral, nas notas e nos Critérios).
   const topBadges = [];
+  topBadges.push(healthBadgeNode(ui, S, m.health));
   if (isNew) topBadges.push(ui.badge({ key: "b-new", text: S.card.newBadge, variant: "accent" }));
   if (isLocal) {
     topBadges.push(ui.badge({ key: "b-local", text: S.card.localBadge, variant: "accent" }));
@@ -2283,6 +2358,7 @@ function renderHelp(ui, env) {
     );
     src.push(fill(H.src.fv, { date: data.freeVerify && data.freeVerify.checkedAt ? fmt.fmtDateTime(data.freeVerify.checkedAt) : H.src.noData }));
     src.push(fill(H.src.ollama, { date: data.local && data.local.fetchedAt ? fmt.fmtDateTime(data.local.fetchedAt) : H.src.noData }));
+    if (H.src.health) src.push(fill(H.src.health, { date: data.health && data.health.fetchedAt ? fmt.fmtDateTime(data.health.fetchedAt) : H.src.noData }));
     src.push(fill(H.src.cache, { date: fmt.fmtDateTime(data.savedAt), age: ageOf(data.savedAt, env.now(), S) }));
   }
   children.push(helpSection(ui, env, "fontes", H.sections.fontes.title, src.map((l, i) => para(ui, "f" + i, l))));

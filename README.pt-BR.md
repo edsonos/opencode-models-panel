@@ -9,12 +9,12 @@ com preço, contexto, capacidades e benchmarks — e explica cada recomendação
 
 [English](README.md) · **Português (Brasil)**
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.14.2-8a5cf6)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.15.1-8a5cf6)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-2ea043)
-![Testes](https://img.shields.io/badge/testes-135%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-150%20passando-brightgreen)
 
 ![Painel de Modelos em português](docs/screenshots/pt-list.png)
 
@@ -88,7 +88,21 @@ confiança da evidência. Nada é inventado: sem correspondência confiável, o 
 "Sem benchmark".
 
 São **6 perfis** (redação, programação, agente, pesquisa, tarefa rápida e barata,
-equilíbrio geral) e **7 ordenações**, sempre com o motivo da recomendação em uma linha.
+equilíbrio geral) e **8 ordenações** — incluindo **Tempo de resposta** —, sempre com o
+motivo da recomendação em uma linha.
+
+### Selo de resposta ao vivo, sem sonda
+
+Um selo colorido acima do nome lê **Resposta rápida**, **Operacional**, **Resposta lenta**,
+**Degradado** ou **Sem dados** — nenhum número no cartão. O hover mostra só tempo até o
+primeiro token e uptime, sem citar a fonte (sem substituto em toque; nada crítico fica
+escondido ali). Usa apenas dado que o provedor já publica (endpoints/status do OpenRouter
+e status público do OpenCode), **sem sonda ativa** e sem gastar cota. A classificação usa
+a mediana dos endpoints operacionais: um endpoint ruim entre vários bons não pinta o
+cartão de vermelho. Sem `OPENROUTER_API_KEY` não há latência medida e o verde diz apenas
+**Operacional**; a NVIDIA não publica saúde por modelo, então seu selo é honestamente
+**Sem dados**. O selo é informação: não entra na nota nem na recomendação, e ordenar por
+**Tempo de resposta** é escolha sua no menu.
 
 ### Detalhes e comparação
 
@@ -150,8 +164,12 @@ Fórmula completa, pesos, heurística de confiança e regras de casamento de nom
 | [models.dev](https://models.dev) | Terceira fonte de preço, contexto e capacidades | Não |
 | **Ollama local** (`localhost:11434`) | Modelos instalados: contexto real, capacidades, quantização, tamanho | Não (local, opcional) |
 | [Free-LLM](https://github.com/nejib1/Free-LLM) + [awesome-free-ai-coding](https://github.com/mvalentsev/awesome-free-ai-coding) | Listas de gratuitos Google/NVIDIA para detectar mudança de free tier | Não |
+| [Endpoints OpenRouter](https://openrouter.ai/docs/api/api-reference/endpoints/list-all-endpoints-for-a-model) + [status do OpenCode](https://status.opencode.ai/api/status) | Uptime, status operacional e tempo até o primeiro token de janela curta para o selo de resposta | Não (chave OpenRouter libera TTFT) |
 
-Cache local na pasta de dados do plugin; cada fonte atualiza no máximo uma vez por dia.
+Cache local na pasta de dados do plugin; cada fonte atualiza no máximo uma vez por dia,
+exceto o selo de resposta (janela de 15 min, só cartões visíveis na navegação comum e
+rastreio geral da lista filtrada em **Tempo de resposta** / **Favoritos**; pausa após
+30 min sem interação).
 Falha de fonte nunca apaga dado bom. Detalhes em [`docs/fontes.md`](docs/fontes.md).
 
 </details>
@@ -165,7 +183,7 @@ O painel funciona de fábrica com dados públicos. As chaves abaixo são opciona
 | --- | --- | --- |
 | `ARTIFICIAL_ANALYSIS_API_KEY` | Índice de inteligência + velocidade/TTFT | [artificialanalysis.ai](https://artificialanalysis.ai) |
 | `HUGGING_FACE_TOKEN` | Limites maiores na coleta da LMArena | [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) |
-| `OPENROUTER_API_KEY` | Limites maiores na API do OpenRouter | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
+| `OPENROUTER_API_KEY` | Limites maiores na API do OpenRouter + tempo até o primeiro token no selo de resposta | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
 | `GOOGLE_AI_STUDIO_API_KEY` | Confirmação de mudança no free tier do Google | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | `NVIDIA_API_KEY` | Confirmação de mudança no free tier da NVIDIA | [build.nvidia.com](https://build.nvidia.com) |
 
@@ -190,7 +208,7 @@ a pasta. O cache pode ser apagado de `plugin-data/modelos` — nada mais fica pa
 ## Desenvolvimento
 
 ```bash
-node tests/run-tests.js   # 135 testes de unidade
+node tests/run-tests.js   # 150 testes de unidade
 node tests/smoke.js       # revisão completa sobre o cache local real
 ```
 

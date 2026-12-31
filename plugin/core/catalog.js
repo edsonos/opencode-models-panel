@@ -14,6 +14,7 @@ const freeverify = require("./freeverify.js");
 const { computeDims } = require("./rank.js");
 const evidence = require("./evidence.js");
 const { groupLocalModels } = require("./ollama.js");
+const health = require("./health.js");
 const { PT, fill } = require("./i18n.js");
 
 // Roteadores conhecidos do OpenRouter (preço definido pelo modelo escolhido em tempo real).
@@ -259,6 +260,7 @@ function buildViewModel(opts) {
   const aaRows = cache.aa && Array.isArray(cache.aa.rows) ? cache.aa.rows : [];
   const aaIndex = buildAaIndex(aaRows);
   const aaDist = buildAaDistributions(aaRows);
+  const healthByKey = health.normalizeHealth(cache.health).byKey;
 
   let lmSource = "embutido";
   let lmData = null;
@@ -496,6 +498,7 @@ function buildViewModel(opts) {
         evidence: benchEvidence,
       },
       warnings: warnings,
+      health: healthByKey[key] || null,
     });
   }
 
@@ -694,6 +697,7 @@ function buildViewModel(opts) {
     meta: cache.meta || {},
     savedAt: cache.savedAt || null,
     freeVerify: freeverify.viewState(cache.freeVerify, now),
+    health: health.normalizeHealth(cache.health),
     local: buildLocalView(cache, { benchFor: benchForLocal, S: S, aliasEntries: aliasEntries, fallbackEntries: fallbackEntries }),
   };
   return view;

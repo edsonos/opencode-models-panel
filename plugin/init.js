@@ -11,6 +11,7 @@ const { buildViewModel } = require("./core/catalog.js");
 const { needsAutoUpdate, runRefresh, trimCatalogModel, SECRET_NAMES } = require("./core/sources.js");
 const { ollamaStale, OLLAMA_RECHECK_MS } = require("./core/ollama.js");
 const freeverify = require("./core/freeverify.js");
+const health = require("./core/health.js");
 const { SCENARIOS } = require("./core/pricing.js");
 const { PROFILES } = require("./core/rank.js");
 const { getStrings, detectLocale, fill } = require("./core/i18n.js");
@@ -51,7 +52,7 @@ const DEFAULT_PREFS = {
 };
 
 const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "favoritos", "locais"];
-const SORT_IDS = ["recomendado", "desempenho", "custo-beneficio", "custo", "recente", "contexto", "velocidade"];
+const SORT_IDS = ["recomendado", "desempenho", "custo-beneficio", "custo", "recente", "contexto", "velocidade", "tempo-resposta"];
 
 function clampNum(value, min, max, fallback) {
   const n = Number(value);
@@ -209,6 +210,84 @@ module.exports = plugin.defineWindow((ctx) => {
   // Última tentativa (bem-sucedida ou não) de reconferir o Ollama na abertura:
   // no máximo uma por janela, independentemente do estado do cache.
   let lastOllamaPoll = 0;
+  // Saúde/resposta: busca em background só enquanto alguém está olhando o painel.
+  // 30 min sem interação (clique, rolagem, troca de aba) pausam novas requisições.
+  let lastInteraction = openedAt;
+  let healthBusy = false;
+  let healthQueued = null;
+  let lastVisibleKeys = [];
+
+  function healthActive() {
+    return Date.now() - lastInteraction <= health.IDLE_PAUSE_MS;
+  }
+
+  function noteInteraction() {
+    const wasPaused = !healthActive();
+    lastInteraction = Date.now();
+    if (wasPaused && lastVisibleKeys.length) ensureHealth("visible", lastVisibleKeys);
+  }
+
+  async function persistHealth() {
+    try {
+      if (updating) await updating;
+      await App.WriteDataFileAsync("cache.json", JSON.stringify(cache));
+    } catch (e) {
+      plog("aviso: não consegui gravar o cache de saúde.");
+    }
+  }
+
+  async function ensureHealth(mode, keys) {
+    if (!cache || !Array.isArray(keys) || !keys.length || !healthActive()) return;
+    if (healthBusy) {
+      healthQueued = { mode: mode, keys: keys };
+      return;
+    }
+    healthBusy = true;
+    try {
+      const res = await health.run({
+        http: Http,
+        getSecret: getSecretValue,
+        cache: cache,
+        mode: mode,
+        keys: keys,
+        models: viewData.models,
+        orById: (cache.openrouter && cache.openrouter.byId) || {},
+        now: () => Date.now(),
+        onUpdate: (st) => {
+          cache.health = st;
+          rebuild();
+          changed.Fire();
+        },
+      });
+      if (res && res.state) {
+        cache.health = res.state;
+        rebuild();
+        changed.Fire();
+        if (res.changed) persistHealth();
+      }
+    } catch (e) {
+      plog("saúde/resposta falhou: " + String((e && e.message) || e).slice(0, 120));
+    } finally {
+      healthBusy = false;
+      if (healthQueued) {
+        const next = healthQueued;
+        healthQueued = null;
+        if (healthActive()) ensureHealth(next.mode, next.keys);
+      }
+    }
+  }
+
+  function ensureHealthVisible(keys) {
+    lastVisibleKeys = (keys || []).slice();
+    // Em modo comum não varrer o catálogo: só os cartões visíveis (+ margem).
+    if (prefs.sort === "tempo-resposta" || prefs.tab === "favoritos") return;
+    ensureHealth("visible", lastVisibleKeys);
+  }
+
+  function ensureHealthSweep(keys) {
+    lastVisibleKeys = (keys || []).slice();
+    ensureHealth("sweep", lastVisibleKeys);
+  }
 
   function rebuild() {
     viewData = buildViewModel({ cache: cache || {}, manual: manual, now: openedAt, strings: strings });
@@ -455,6 +534,8 @@ module.exports = plugin.defineWindow((ctx) => {
         if (fv.report && fv.report.length) result.report = result.report.concat(fv.report);
       }
       if (result && result.cache) {
+        // Preserva a saúde coletada em background enquanto a atualização diária corria.
+        result.cache.health = cache && cache.health ? cache.health : result.cache.health;
         cache = result.cache;
         try {
           await App.WriteDataFileAsync("cache.json", JSON.stringify(cache));
@@ -471,6 +552,9 @@ module.exports = plugin.defineWindow((ctx) => {
       if (result && result.report) state.report = result.report;
       refreshSecretStatus();
       changed.Fire();
+      if (!options.only && healthActive() && lastVisibleKeys.length) {
+        ensureHealth(prefs.sort === "tempo-resposta" || prefs.tab === "favoritos" ? "sweep" : "visible", lastVisibleKeys);
+      }
       if (!options.silent) summarizeAndToast(result ? result.report : null);
       return result;
     })();
@@ -687,7 +771,21 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     },
     useModel: (key, variant) => useModel(key, variant),
+    noteInteraction: () => noteInteraction(),
+    ensureHealthVisible: (keys) => ensureHealthVisible(keys),
+    ensureHealthSweep: (keys) => ensureHealthSweep(keys),
   };
+
+  // Qualquer ação do usuário reativa a busca em background após a pausa por ociosidade.
+  for (const name of Object.keys(actions)) {
+    if (name === "noteInteraction") continue;
+    const fn = actions[name];
+    if (typeof fn !== "function") continue;
+    actions[name] = function () {
+      noteInteraction();
+      return fn.apply(this, arguments);
+    };
+  }
 
   const env = {
     ui: ui,
@@ -857,7 +955,11 @@ module.exports = plugin.defineWindow((ctx) => {
     await readInitialCache();
     rebuild();
     state.loading = false;
+    noteInteraction();
     changed.Fire();
+    // A busca de saúde começa quando o painel renderiza (cartões visíveis) ou quando
+    // o usuário escolhe "Tempo de resposta" / aba Favoritos. Com o painel fechado,
+    // nenhuma requisição é feita.
 
     try {
       await importSecrets();

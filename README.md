@@ -9,12 +9,12 @@ with pricing, context, capabilities and benchmarks — and explains every recomm
 
 **English** · [Português (Brasil)](README.pt-BR.md)
 
-![Version](https://img.shields.io/badge/version-1.14.2-8a5cf6)
+![Version](https://img.shields.io/badge/version-1.15.1-8a5cf6)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
-![Tests](https://img.shields.io/badge/tests-135%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-150%20passing-brightgreen)
 
 ![Models panel in English](docs/screenshots/en-list.png)
 
@@ -88,7 +88,20 @@ BRL value), scenario fit, capabilities and the performance subcard —
 confidence. Nothing is invented: without a reliable match, the card says "No benchmark".
 
 There are **6 profiles** (writing, coding, agent, research, quick & cheap, balanced) and
-**7 sortings**, always with the recommendation's reason in one line.
+**8 sortings** — including **Response time** — always with the recommendation's reason in one line.
+
+### Live response badge, without probing
+
+A single color badge above the model name reads **Fast response**, **Operational**,
+**Slow response**, **Degraded** or **No data** — no numbers on the card. Hover shows only
+time to first token and uptime, without naming the source (no touch substitute; nothing
+critical is hidden there). It reads only data providers already publish — OpenRouter
+endpoints/status and OpenCode's public status — with **no active probes** and no quota
+spent. Aggregation uses the median of operational endpoints, so one bad endpoint among
+several good ones does not paint the card red. Without `OPENROUTER_API_KEY` there is no
+measured latency and green says only **Operational**. NVIDIA publishes no per-model
+health, so its badge honestly says **No data**. The badge is informational: it never
+affects the score or recommendation, and **Response time** sorting is opt-in.
 
 ### Details and comparison
 
@@ -150,8 +163,11 @@ Full formula, weights, evidence-confidence heuristic and name-matching rules in
 | [models.dev](https://models.dev) | Third source for pricing, context and capabilities | No |
 | **Local Ollama** (`localhost:11434`) | Installed models: real context, capabilities, quantization, size | No (local, optional) |
 | [Free-LLM](https://github.com/nejib1/Free-LLM) + [awesome-free-ai-coding](https://github.com/mvalentsev/awesome-free-ai-coding) | Google/NVIDIA free lists to detect free-tier changes | No |
+| [OpenRouter endpoints](https://openrouter.ai/docs/api/api-reference/endpoints/list-all-endpoints-for-a-model) + [OpenCode status](https://status.opencode.ai/api/status) | Short-window uptime, operational status and time to first token for the response badge | No (OpenRouter key unlocks TTFT) |
 
-Local cache in the plugin's data folder; each source refreshes at most once a day.
+Local cache in the plugin's data folder; each source refreshes at most once a day, except
+the response badge's 15-minute window (visible cards only while browsing; full sweep of
+the filtered list for **Response time** or **Favorites**; pauses after 30 min idle).
 A source failure never erases good data. Details in [`docs/fontes.md`](docs/fontes.md)
 (Portuguese).
 
@@ -166,7 +182,7 @@ The panel works out of the box with public data. These keys are optional:
 | --- | --- | --- |
 | `ARTIFICIAL_ANALYSIS_API_KEY` | Intelligence index + speed/TTFT | [artificialanalysis.ai](https://artificialanalysis.ai) |
 | `HUGGING_FACE_TOKEN` | Higher limits when collecting LMArena | [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) |
-| `OPENROUTER_API_KEY` | Higher limits on the OpenRouter API | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
+| `OPENROUTER_API_KEY` | Higher limits on OpenRouter + time-to-first-token for the response badge | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
 | `GOOGLE_AI_STUDIO_API_KEY` | Free-tier change confirmation for Google | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | `NVIDIA_API_KEY` | Free-tier change confirmation for NVIDIA | [build.nvidia.com](https://build.nvidia.com) |
 
@@ -192,7 +208,7 @@ behind.
 ## Development
 
 ```bash
-node tests/run-tests.js   # 135 unit tests
+node tests/run-tests.js   # 150 unit tests
 node tests/smoke.js       # full review over the real local cache
 ```
 

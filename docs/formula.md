@@ -124,7 +124,8 @@ Entre os modelos filtrados com nota e custo numérico (gratuito = US$ 0, pago = 
 | Menor custo | gratuitos, depois assinatura, depois pagos por custo crescente, roteadores por último |
 | Mais recente | maior data de lançamento do catálogo; sem data vai para o fim |
 | Contexto | maior janela de contexto |
-| Velocidade | maior `mean_output_tokens_per_second` da AA; sem dado vai para o fim |
+| Velocidade (benchmark) | maior `mean_output_tokens_per_second` da AA; sem dado vai para o fim |
+| Tempo de resposta | faixas do selo de saúde: rápida/operacional → lenta → degradada → **Sem dados** no fim; desempate detalhado na seção 12 |
 
 Nas ordenações por qualidade (Recomendado, Desempenho, Custo-benefício), modelos **Sem benchmark** vão para o fim, em ordem alfabética. Modelos inviáveis continuam aparecendo em todas as ordenações (o selo **INVIÁVEL** explica o motivo).
 
@@ -160,3 +161,32 @@ Sem correspondência (etapas 1–4), o cartão mostra **“sem dados de ranking�
 - A confiança da evidência é heurística (seção 6) e **não** muda os pesos de nada.
 - Preço de cache só entra como melhor caso (seção 4.3).
 - Limites desconhecidos são informados, não presumidos (seção 5).
+
+## 12. Selo de resposta e ordenação por tempo de resposta
+
+O selo no topo do cartão (junto de `NOVO`, `GRATUITO`, ofertas) é **informação do momento**, não entra na nota, na recomendação nem na fronteira eficiente, e não inventa causa ("fila"). Só lê dado público já publicado: **zero sonda ativa**.
+
+**Fontes com cobertura no catálogo:** OpenRouter (`GET /api/v1/models/{author}/{slug}/endpoints`, com `OPENROUTER_API_KEY` opcional para liberar `latency_last_30m.p50`; `GET /api/v1/endpoints/zdr` no rastreio geral) e OpenCode (`https://status.opencode.ai/api/status`, por plano/modelo, mediana de 5 min). NVIDIA, Google e Ollama não publicam essa medição: **Sem dados**, sem estimativa e sem nenhuma requisição.
+
+**Aliases `~...-latest`:** o endpoint de saúde não publica endpoints para o alias, então o painel resolve o alias antes de consultar usando `openrouter.byId[id].alias.slug` (o alvo concreto publicado pelo próprio catálogo do OpenRouter). Só aceita o alvo quando é um `autor/slug` válido, não é outro alias e está presente como modelo concreto no catálogo; vários aliases do mesmo alvo compartilham uma única consulta. Sem alvo confiável, o cartão permanece **Sem dados** — nunca é chutado um modelo da família.
+
+**Agregação (OpenRouter):** a classificação usa a **mediana dos endpoints operacionais** (`status === 0`) — robusta a um endpoint ruim entre vários bons, refletindo o roteamento normal. O hover mostra essa mesma mediana de tempo até o primeiro token (`p50`, ms) e a mediana do uptime geral (`5m`, fallback `30m`). **Degradado** só quando **todos** os endpoints estão degradados **ou** o uptime geral fica abaixo de 95%. OpenCode usa o `status` do breakdown/componente e `speed.ttft` (não publica uptime percentual).
+
+**Limites e justificativa:**
+
+| Selo | Regra | Justificativa |
+| --- | --- | --- |
+| 🟢 **Resposta rápida** / `Fast response` | TTFT medido ≤ **1,5 s** (ou ≤ **3 s** em modelos marcados como `reasoning`) | 1,5 s é o limite de "resposta imediata" percebida no chat; raciocínio tem trabalho legítimo antes do primeiro token, então o dobro, ainda limitado para não esconder fila |
+| 🟢 **Operacional** / `Operational` | Sem TTFT medido (ex.: OpenRouter sem `OPENROUTER_API_KEY`), `status === 0` e uptime ≥ **99%** | Sem latência publicada o painel **nunca** afirma "Resposta rápida"; o hover declara "tempo de resposta indisponível sem chave" |
+| 🟡 **Resposta lenta** / `Slow response` | TTFT acima do limite, ou (sem TTFT) uptime entre **95% e 99%** | Faixa intermediária honesta: ainda operacional, mas com espera ou oscilação perceptível |
+| 🔴 **Degradado** / `Degraded` | Todos os endpoints degradados, breakdown/componente degradado ou uptime geral < **95%** | Abaixo de 95% na janela curta há falha visível (~1 em 20 requisições) |
+| ⚪ **Sem dados** / `No data` | Sem fonte, modelo ausente, feed `stale` ou busca falhou | Nenhum número ou causa inventada |
+
+**Ordenação "Tempo de resposta"** (do mais rápido ao degradado; "Sem dados" vai para o fim **só nesta ordenação**, sem punição nas demais):
+
+1. Faixas: rápida/operacional → lenta → degradada → sem dados;
+2. Dentro de rápida/lenta: TTFT crescente; quando não há TTFT, uptime decrescente (5m, depois 30m); depois ordem alfabética;
+3. Entre degradados: uptime decrescente (menos quebrado primeiro, sem uptime por último), depois TTFT crescente, depois alfabética;
+4. Sem dados: ordem alfabética.
+
+**Janela, escopo e economia de requisições:** cache próprio de **15 min** (`cache.health`), atualizado em background sem travar a abertura; o selo em cache continua visível enquanto o dado novo não chega e só vira "Sem dados" se a busca falhar ou receber 429 (não buscados). Na navegação comum, só são consultados os cartões visíveis na lista virtual + margem de 2 linhas (GET por modelo do OpenRouter + 1 GET do status do OpenCode quando há modelos dele na tela). Ao escolher **Tempo de resposta** ou abrir **Favoritos**, ocorre **um** rastreio geral da lista filtrada: 1 GET ao ZDR cobre os ids exatos do catálogo e o endpoint por modelo serve só de reserva aos que faltam; 429 interrompe e os não buscados ficam "Sem dados". Após **30 min sem interação** (clique, rolagem ou troca de aba), a busca em background pausa até a próxima interação; com o painel fechado, nenhuma requisição é feita.

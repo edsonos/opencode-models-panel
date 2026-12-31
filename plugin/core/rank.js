@@ -7,6 +7,7 @@ const { percentileOf, percentileFromRank, median } = require("./util.js");
 const { costWithBrl } = require("./pricing.js");
 const { fitStatus, excludesFromRanking } = require("./limits.js");
 const fmt = require("./format.js");
+const health = require("./health.js");
 const { PT, fill } = require("./i18n.js");
 
 const DIMENSION_LABELS = {
@@ -63,7 +64,8 @@ const SORTS = [
   { id: "custo", label: "Menor custo", help: "Menor custo total no cenário escolhido." },
   { id: "recente", label: "Mais recente", help: "Lançamentos mais recentes primeiro, pela data do catálogo; sem data vão para o fim." },
   { id: "contexto", label: "Contexto", help: "Maior janela de contexto." },
-  { id: "velocidade", label: "Velocidade", help: "Média de tokens de saída por segundo da Artificial Analysis." },
+  { id: "velocidade", label: "Velocidade (benchmark)", help: "Média de tokens de saída por segundo da Artificial Analysis." },
+  { id: "tempo-resposta", label: "Tempo de resposta", help: "Saúde observada do momento: rápida/operacional, lenta, degradada; sem dados vai para o fim." },
 ];
 
 function getProfile(id) {
@@ -237,6 +239,50 @@ function sortModels(models, sortId, evaluation) {
       if (sa == null) return 1;
       if (sb == null) return -1;
       if (sb !== sa) return sb - sa;
+      return byName(a, b);
+    });
+    return list;
+  }
+  if (sortId === "tempo-resposta") {
+    // Faixas: rápida/operacional -> lenta -> degradada -> sem dados (só no fim desta ordenação).
+    // Dentro das faixas verdes/amarelas: TTFT crescente, depois uptime decrescente, depois nome.
+    // Entre degradados: uptime decrescente (menos quebrado primeiro), depois TTFT, depois nome.
+    const tier = (m) => health.healthLevelRank(m.health);
+    const ttft = (m) => (m.health && m.health.ttftMs != null ? m.health.ttftMs : null);
+    const up = (m) => (m.health && m.health.uptime != null ? m.health.uptime : null);
+    list.sort((a, b) => {
+      const ta = tier(a);
+      const tb = tier(b);
+      if (ta !== tb) return ta - tb;
+      if (ta === 3) return byName(a, b);
+      const tta = ttft(a);
+      const ttb = ttft(b);
+      const ua = up(a);
+      const ub = up(b);
+      if (ta === 2) {
+        // Sem uptime publicado vai depois de quem tem uptime; números maiores = menos degradado.
+        if (ua != null || ub != null) {
+          if (ua == null) return 1;
+          if (ub == null) return -1;
+          if (ua !== ub) return ub - ua;
+        }
+        if (tta != null || ttb != null) {
+          if (tta == null) return 1;
+          if (ttb == null) return -1;
+          if (tta !== ttb) return tta - ttb;
+        }
+        return byName(a, b);
+      }
+      if (tta != null || ttb != null) {
+        if (tta == null) return 1;
+        if (ttb == null) return -1;
+        if (tta !== ttb) return tta - ttb;
+      }
+      if (ua != null || ub != null) {
+        if (ua == null) return 1;
+        if (ub == null) return -1;
+        if (ua !== ub) return ub - ua;
+      }
       return byName(a, b);
     });
     return list;

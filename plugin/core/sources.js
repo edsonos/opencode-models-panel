@@ -66,6 +66,7 @@ function emptyCache() {
     aa: null,
     lmarena: null,
     ollama: null,
+    health: null,
     meta: {},
   };
 }
