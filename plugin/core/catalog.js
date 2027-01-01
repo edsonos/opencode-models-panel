@@ -4,8 +4,9 @@
 // Regra principal: a lista de modelos é SOMENTE o catálogo conectado do OpenCode.
 // Artificial Analysis, LMArena, OpenRouter API e models.dev só enriquecem esses mesmos modelos.
 
-const { normText, numOrNull, percentileOf, percentileFromRank } = require("./util.js");
+const { normText, numOrNull, percentileOf, percentileFromRank, deepClone, stripVendorPrefix } = require("./util.js");
 const { buildCandidates, stripFreeSuffix } = require("./normalize.js");
+const inheritance = require("./inheritance.js");
 const { buildAaIndex, matchAa, buildAaDistributions, rowToObject } = require("./aa.js");
 const { LM_CATEGORIES, buildLmStore, matchLm, lmLatestDate } = require("./lmarena.js");
 const { normalizeTiers, tiersFromOpenRouter } = require("./pricing.js");
@@ -248,6 +249,94 @@ function localFamilyModel(fam, benchFor, S, aliasEntries, fallbackEntries) {
   };
 }
 
+/**
+ * Calcula o bloco de benchmarks a partir de candidatos de nome (chaves exatas nas fontes).
+ * Compartilhado pelas ofertas do catálogo e pela resolução de alvo concreto de aliases.
+ */
+function computeBenchFromCandidates(candidates, ctx) {
+  const { aaIndex, aaDist, lmStore, now } = ctx;
+  const aaHit = matchAa(aaIndex, candidates);
+  const lmHit = matchLm(lmStore, candidates);
+
+  const p = {};
+  let lm = null;
+  let aa = null;
+  let speed = null;
+  let ttft = null;
+
+  if (lmHit) {
+    const hits = {};
+    for (const spec of LM_CATEGORIES) {
+      const h = lmHit.hits[spec.id];
+      if (!h) continue;
+      const catStore = lmStore.categories[spec.id];
+      const pct = h.row.rank != null ? percentileFromRank(h.row.rank, catStore.count) : percentileOf(h.row.value, catStore.values);
+      hits[spec.id] = {
+        value: h.row.value,
+        rank: h.row.rank,
+        n: h.row.n,
+        percentile: pct,
+        name: h.row.name,
+        via: h.via,
+        date: catStore.date,
+        metric: catStore.metric,
+        label: spec.label,
+        evidence: Object.assign(evidence.fromSample(h.row.n, catStore.date, now), { metric: catStore.metric }),
+      };
+    }
+    lm = { hits: hits, via: lmHit.via };
+    if (hits.overall) p.lmOverall = hits.overall.percentile;
+    if (hits.writing) p.lmWriting = hits.writing.percentile;
+    if (hits.coding) p.lmCoding = hits.coding.percentile;
+    if (hits.webdev) p.lmWebdev = hits.webdev.percentile;
+    if (hits.agent) p.lmAgent = hits.agent.percentile;
+    if (hits.document) p.lmDocument = hits.document.percentile;
+  }
+
+  if (aaHit) {
+    const r = aaHit.row;
+    aa = {
+      name: r.name,
+      creator: r.creator,
+      intelligence: r.intelligence,
+      coding: r.coding,
+      agentic: r.agentic,
+      speed: r.speed,
+      ttft: r.ttft,
+      via: aaHit.via,
+      matchedKey: aaHit.matchedKey,
+      variantCount: aaHit.variantCount,
+      releaseDate: r.releaseDate,
+      inputPrice: r.inputPrice,
+      outputPrice: r.outputPrice,
+    };
+    speed = r.speed;
+    ttft = r.ttft;
+    if (r.intelligence != null) p.aaIntelligence = percentileOf(r.intelligence, aaDist.intelligence);
+    if (r.coding != null) p.aaCoding = percentileOf(r.coding, aaDist.coding);
+    if (r.agentic != null) p.aaAgentic = percentileOf(r.agentic, aaDist.agentic);
+  }
+
+  const dims = computeDims(p);
+  const lmEvidence = pickLmEvidence(lm);
+  const aaEvidence = aa ? evidence.withoutSample(now) : null;
+  return {
+    lm: lm,
+    aa: aa,
+    speed: speed,
+    ttft: ttft,
+    dims: dims,
+    hasQuality: anyQuality(dims),
+    percentiles: p,
+    evidence: {
+      lm: lmEvidence,
+      aa: aaEvidence,
+      overall: evidence.best([lmEvidence && lmEvidence.level, aaEvidence && aaEvidence.level]),
+      heuristic: true,
+    },
+  };
+}
+
 /** Constrói a visão completa. `manual` = { aliases, planConfig, freeConfig, lmSnapshot, localFallback }. */
 function buildViewModel(opts) {
   const cache = opts.cache || {};
@@ -354,82 +443,12 @@ function buildViewModel(opts) {
     const reasoning = variants.length > 0 || !!(mdRec && mdRec.reasoning) || !!(orRec && orRec.reasoning);
     const structured = mdRec ? !!mdRec.structured : false;
 
-    // ---- benchmarks ----
+    // ---- benchmarks (dado REAL; herança é aplicada depois, sem sobrescrever) ----
     const candidates = buildCandidates({ name: name, id: id }, orRec, aliasEntries);
-    const aaHit = matchAa(aaIndex, candidates);
-    const lmHit = matchLm(lmStore, candidates);
-
-    const p = {};
-    let lm = null;
-    let aa = null;
-    let speed = null;
-    let ttft = null;
-
-    if (lmHit) {
-      const hits = {};
-      for (const spec of LM_CATEGORIES) {
-        const h = lmHit.hits[spec.id];
-        if (!h) continue;
-        const catStore = lmStore.categories[spec.id];
-        const pct = h.row.rank != null ? percentileFromRank(h.row.rank, catStore.count) : percentileOf(h.row.value, catStore.values);
-        hits[spec.id] = {
-          value: h.row.value,
-          rank: h.row.rank,
-          n: h.row.n,
-          percentile: pct,
-          name: h.row.name,
-          via: h.via,
-          date: catStore.date,
-          metric: catStore.metric,
-          label: spec.label,
-          evidence: Object.assign(evidence.fromSample(h.row.n, catStore.date, now), { metric: catStore.metric }),
-        };
-      }
-      lm = { hits: hits, via: lmHit.via };
-      if (hits.overall) p.lmOverall = hits.overall.percentile;
-      if (hits.writing) p.lmWriting = hits.writing.percentile;
-      if (hits.coding) p.lmCoding = hits.coding.percentile;
-      if (hits.webdev) p.lmWebdev = hits.webdev.percentile;
-      if (hits.agent) p.lmAgent = hits.agent.percentile;
-      if (hits.document) p.lmDocument = hits.document.percentile;
-    }
-
-    if (aaHit) {
-      const r = aaHit.row;
-      aa = {
-        name: r.name,
-        creator: r.creator,
-        intelligence: r.intelligence,
-        coding: r.coding,
-        agentic: r.agentic,
-        speed: r.speed,
-        ttft: r.ttft,
-        via: aaHit.via,
-        matchedKey: aaHit.matchedKey,
-        variantCount: aaHit.variantCount,
-        releaseDate: r.releaseDate,
-        inputPrice: r.inputPrice,
-        outputPrice: r.outputPrice,
-      };
-      speed = r.speed;
-      ttft = r.ttft;
-      if (r.intelligence != null) p.aaIntelligence = percentileOf(r.intelligence, aaDist.intelligence);
-      if (r.coding != null) p.aaCoding = percentileOf(r.coding, aaDist.coding);
-      if (r.agentic != null) p.aaAgentic = percentileOf(r.agentic, aaDist.agentic);
-    }
-
-    const dims = computeDims(p);
-    const hasQuality = anyQuality(dims);
-
-    // ---- confiança da evidência (heurística; ver docs/formula.md) ----
-    const lmEvidence = pickLmEvidence(lm);
-    const aaEvidence = aa ? evidence.withoutSample(now) : null;
-    const benchEvidence = {
-      lm: lmEvidence,
-      aa: aaEvidence,
-      overall: evidence.best([lmEvidence && lmEvidence.level, aaEvidence && aaEvidence.level]),
-      heuristic: true,
-    };
+    const bench = computeBenchFromCandidates(candidates, { aaIndex, aaDist, lmStore, now });
+    const dims = bench.dims;
+    const hasQuality = bench.hasQuality;
+    const benchEvidence = bench.evidence;
 
     // ---- avisos (só o que não é redundante com o quadro de valor / badges) ----
     const warnings = [];
@@ -487,20 +506,32 @@ function buildViewModel(opts) {
         orContext: orCtx,
       },
       dims: dims,
-      bench: {
-        lm: lm,
-        aa: aa,
-        speed: speed,
-        ttft: ttft,
-        dims: dims,
-        hasQuality: hasQuality,
-        percentiles: p,
-        evidence: benchEvidence,
-      },
+      bench: bench,
       warnings: warnings,
       health: healthByKey[key] || null,
     });
   }
+
+  // ---- herança por regra (alias → família), nunca sobrescrevendo dado real ----
+  const byKey = new Map(models.map((m) => [m.key, m]));
+  const realBench = new Map(models.map((m) => [m.key, deepClone(m.bench)]));
+  const computeBenchForTarget = (targetId) => {
+    const orRec = orMap[targetId] || null;
+    const name = orRec && orRec.name ? stripVendorPrefix(orRec.name) : targetId.split("/").pop();
+    const candidates = buildCandidates({ name: name, id: targetId }, orRec, aliasEntries);
+    const b = computeBenchFromCandidates(candidates, { aaIndex, aaDist, lmStore, now });
+    return {
+      model: { key: targetId, id: targetId, name: name, providerId: targetId.split("/")[0] },
+      bench: b,
+    };
+  };
+  inheritance.applyInheritance(models, {
+    models: models,
+    byKey: byKey,
+    realBench: realBench,
+    orById: orMap,
+    computeBenchForTarget: computeBenchForTarget,
+  });
 
   // ---- benchmarks de modelos LOCAIS: mesmo casamento do catálogo (chaves exatas),
   // ---- sem velocidade/TTFT (a AA mede no hardware dos provedores, não na sua GPU).

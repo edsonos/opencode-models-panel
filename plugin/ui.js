@@ -118,6 +118,31 @@ function evidenceCompact(S, ev) {
   return { text: fill(S.evidence.compact, { level: level }), color: ev.overall === "low" ? "text-weak" : "text-weaker" };
 }
 
+/** Selo visível de dado herdado (alias ou família), com a fonte no texto e no hover. */
+function inheritanceBadgeNode(ui, S, inh, key) {
+  if (!inh || (inh.kind !== "alias" && inh.kind !== "family")) return null;
+  const I = S.inherit || PT.inherit;
+  const sources = (inh.sources && inh.sources.length ? inh.sources : ["LMArena/AA"]).join(" · ");
+  const name = inh.sourceName || inh.sourceKey || "—";
+  const via = (I.via && I.via[inh.via]) || inh.via || "";
+  const tpl = inh.kind === "alias" ? I.badgeAlias : I.badgeFamily;
+  const hoverTpl = inh.kind === "alias" ? I.hoverAlias : I.hoverFamily;
+  return ui.badge({
+    key: key || "b-inherit",
+    text: fill(tpl, { name: name, sources: sources }),
+    variant: "warning",
+    help: fill(hoverTpl, { name: name, id: inh.sourceId || inh.sourceKey || "", sources: sources, via: via }),
+  });
+}
+
+/** Justificativa visível quando um alias não tem alvo seguro e nada foi herdado. */
+function aliasJustificationText(S, inh) {
+  if (!inh || inh.kind !== "none" || !inh.code) return "";
+  const I = S.inherit || PT.inherit;
+  const reason = (I.reason && I.reason[inh.code]) || inh.code;
+  return fill(I.detailNoTarget, { reason: reason });
+}
+
 /** Linhas visuais das dimensões de desempenho dentro do subcard à direita. */
 function dimsBlock(ui, S, m) {
   const d = m.dims || {};
@@ -1646,6 +1671,17 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
   if (reason) left.push(ui.text(fill(S.card.why, { reason: reason }), { key: "why", size: 11, color: "text-weak", noWrap: true, truncate: true }));
 
   left.push(capabilitiesBlock(ui, S, m));
+  const inhNode = inheritanceBadgeNode(ui, S, m.inheritance, "b-inherit");
+  if (inhNode) left.push(inhNode);
+  const inhJust = aliasJustificationText(S, m.inheritance);
+  if (inhJust) {
+    left.push(
+      ui.row({ key: "inherit-none", w: "full", align: "center", gap: 4 }, [
+        ui.icon("info", { size: 12, color: "status-warning" }),
+        ui.text(inhJust, { size: 10, color: "text-weak", grow: 1, wrap: true }),
+      ])
+    );
+  }
   for (let i = 0; i < m.warnings.length; i++) {
     left.push(
       ui.row({ key: "w-" + i, w: "full", align: "center", gap: 4 }, [
@@ -1961,6 +1997,25 @@ function renderDetail(ui, env) {
 
   // Benchmarks
   const benchCols = [];
+  const I = S.inherit || PT.inherit;
+  const inhChain = (m.bench && m.bench.inheritanceChain) || (m.inheritance ? [m.inheritance] : []);
+  for (const inh of inhChain) {
+    if (inh.kind !== "alias" && inh.kind !== "family") continue;
+    const sources = (inh.sources && inh.sources.length ? inh.sources : ["LMArena/AA"]).join(" · ");
+    const name = inh.sourceName || inh.sourceKey || "—";
+    const via = (I.via && I.via[inh.via]) || inh.via || "";
+    const tpl = inh.kind === "alias" ? I.detailAlias : I.detailFamily;
+    benchCols.push(
+      ui.row({ key: "inh-badge-" + inh.kind, w: "full", align: "center", gap: 6, wrap: true }, [
+        ui.text(I.detailTitle, { size: 12, weight: "medium", grow: 1 }),
+        inheritanceBadgeNode(ui, S, inh, "b-inh-detail"),
+      ])
+    );
+    benchCols.push(ui.text(fill(tpl, { name: name, id: inh.sourceId || inh.sourceKey || "", sources: sources, via: via }), { size: 11, wrap: true, color: "text-base" }));
+    benchCols.push(ui.text(fill(I.detailConfidence, { level: evidenceLevelLabel(S, inh.confidence) || inh.confidence }), { size: 11, color: "text-weak", wrap: true }));
+  }
+  const inhJust = aliasJustificationText(S, m.inheritance);
+  if (inhJust) benchCols.push(ui.text(inhJust, { size: 11, color: "text-weak", wrap: true }));
   if (m.bench.lm) {
     benchCols.push(ui.text(fill(S.detail.lmTitle, { mode: data.lm.source === "embutido" ? S.detail.lmEmb : S.detail.lmCollected }), { size: 12, weight: "medium" }));
     LM_CATEGORIES.forEach((spec) => {

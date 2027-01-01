@@ -22,6 +22,7 @@ const fv = freeverify;
 const limits = require(path.join(root, "core", "limits.js"));
 const evidence = require(path.join(root, "core", "evidence.js"));
 const health = require(path.join(root, "core", "health.js"));
+const inheritance = require(path.join(root, "core", "inheritance.js"));
 const i18n = require(path.join(root, "core", "i18n.js"));
 const uiMod = require(path.join(root, "ui.js"));
 const fill = i18n.fill;
@@ -4294,6 +4295,480 @@ async function runTestsAsync() {
     assert(r.report.every((x) => x.status === "falhou"), "todas registraram falha sem apagar dados");
   });
 }
+
+// ---------------------------------------------------------------------------
+// 20. Cobertura por herança (regra geral: alias → família; sem lista de modelos)
+// ---------------------------------------------------------------------------
+
+function inheritCache(catalogModels, orById, aaRowsCustom, lmCats) {
+  return makeCache({
+    catalog: {
+      fetchedAt: Date.now(),
+      source: "server",
+      directory: null,
+      models: catalogModels.map((m) => sources.trimCatalogModel(m)),
+    },
+    openrouter: { fetchedAt: Date.now(), byId: orById || {} },
+    aa: { fetchedAt: Date.now(), indexVersion: "5.1", rows: aaRowsCustom || [] },
+    lmarena: { fetchedAt: Date.now(), categories: lmCats || lmMini.categories },
+  });
+}
+
+function aaRow(name, creator, intelligence, speed) {
+  return [name, creator, intelligence, null, null, speed, 0.5, 1, 2, "2026-08-13"];
+}
+
+function lmOverall(name, org, value, rank) {
+  return {
+    date: "2026-12-24",
+    metric: "elo",
+    rows: [[name, org, value, rank, 1000], ["Outro", "x", value - 100, 2, 800], ["Terceiro", "y", value - 200, 3, 600]],
+  };
+}
+
+const inheritManual = Object.assign({}, manual, { lmSnapshot: null });
+
+test("herança: alias com alvo publicado no catálogo herda qualidade e velocidade com selo e fonte", () => {
+  const cache = inheritCache(
+    [
+      rawModel("openrouter", "acme/zeta-latest", "Zeta Latest", TIERS_GPT),
+      rawModel("openrouter", "acme/z-2026-0813", "Zeta 0813", TIERS_GPT),
+    ],
+    {
+      "acme/zeta-latest": { name: "Acme: Zeta Latest", alias: { slug: "acme/z-2026-0813" } },
+      "acme/z-2026-0813": { name: "Acme: Zeta 0813", alias: null },
+    },
+    [aaRow("Zeta 0813", "Acme", 60, 250)],
+    { overall: lmOverall("Zeta 0813", "Acme", 1500, 1) }
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const alias = view.byKey.get("openrouter/acme/zeta-latest");
+  const concrete = view.byKey.get("openrouter/acme/z-2026-0813");
+  assert(concrete.bench.hasQuality && concrete.bench.speed === 250, "o concreto tem dado real");
+  assert(alias.bench.hasQuality, "o alias herdou qualidade do concreto");
+  eq(alias.bench.speed, 250, "o alias herdou velocidade do concreto");
+  eq(alias.inheritance.kind, "alias", "tipo de herança registrado");
+  eq(alias.inheritance.via, "published-target", "origem do alvo registrada");
+  eq(alias.inheritance.sourceName, "Zeta 0813", "nome do alvo registrado");
+  assert(alias.inheritance.sources.includes("LMArena") && alias.inheritance.sources.includes("AA"), "fontes registradas no selo");
+  for (const S of [i18n.PT, i18n.EN]) {
+    const viewS = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now(), strings: S });
+    const card = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(viewS, "lista", { strings: S }));
+    const texts = collectTexts(card);
+    assert(texts.some((t) => t.indexOf(S.inherit.badgeAlias.slice(0, 12)) === 0), "selo de herança visível no cartão (" + S.meta.lang + ")");
+    assert(texts.some((t) => t.indexOf("Zeta 0813") >= 0 && t.indexOf("LMArena") >= 0), "selo indica alvo e fonte");
+  }
+});
+
+test("herança: alias com correspondência inequívoca de nome herda do concreto", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "nova-latest", "Nova Latest", TIERS_GPT),
+      rawModel("acme", "nova-1", "Nova", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Nova", "Acme", 58, 180)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const alias = view.byKey.get("acme/nova-latest");
+  assert(alias.bench.hasQuality, "herdou qualidade por nome inequívoco");
+  eq(alias.bench.speed, 180, "herdou velocidade");
+  eq(alias.inheritance.via, "name-match", "via registrada");
+  eq(alias.inheritance.sourceName, "Nova", "alvo registrado");
+});
+
+test("herança: alias sem alvo seguro continua sem dado e registra justificativa", () => {
+  const cache = inheritCache(
+    [
+      rawModel("openrouter", "acme/orfan-latest", "Orfan Latest", TIERS_GPT),
+      rawModel("openrouter", "acme/ancorado-latest", "Ancorado Latest", TIERS_GPT),
+      rawModel("openrouter", "acme/nova-1", "Nova", TIERS_GPT),
+    ],
+    {
+      "acme/orfan-latest": { name: "Acme: Orfan Latest", alias: null },
+      "acme/ancorado-latest": { name: "Acme: Ancorado Latest", alias: { slug: "acme/orfan-latest" } },
+      "acme/orfan-latest": { name: "Acme: Orfan Latest", alias: { slug: "acme/nova-1" } },
+    },
+    [aaRow("Nova", "Acme", 58, 180)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const orfan = view.byKey.get("openrouter/acme/orfan-latest");
+  assert(!orfan.bench.hasQuality && orfan.bench.speed == null, "sem alvo seguro, nada é inventado");
+  eq(orfan.inheritance.kind, "none", "justificativa registrada");
+  eq(orfan.inheritance.code, "no-published-target", "motivo: sem alvo publicado");
+  const chained = view.byKey.get("openrouter/acme/ancorado-latest");
+  assert(!chained.bench.hasQuality, "alvo que é outro alias não é aceito");
+  eq(chained.inheritance.code, "no-published-target", "motivo: nenhum alvo concreto publicado");
+  for (const S of [i18n.PT, i18n.EN]) {
+    const viewS = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now(), strings: S });
+    const env = renderEnv(viewS, "detalhe", { strings: S });
+    env.state.detailKey = "openrouter/acme/orfan-latest";
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, env);
+    assert(collectTexts(tree).some((t) => t.indexOf(S.inherit.detailNoTarget.slice(0, 18)) === 0), "justificativa visível no detalhe");
+  }
+});
+
+test("herança: família herda do irmão mais próximo com selo e confiança baixa declarada", () => {
+  const cache = inheritCache(
+    [
+      rawModel("openrouter", "acme/orion-4-1", "Orion 4.1", TIERS_GPT),
+      rawModel("openrouter", "acme/orion-4-2", "Orion 4.2", TIERS_GPT),
+      rawModel("openrouter", "acme/orion-4-3", "Orion 4.3", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Orion 4.1", "Acme", 40, 150), aaRow("Orion 4.2", "Acme", 60, 210)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const near3 = view.byKey.get("openrouter/acme/orion-4-3");
+  assert(near3.bench.hasQuality, "variante sem dado herdou qualidade");
+  eq(near3.inheritance.kind, "family", "herança de família");
+  eq(near3.inheritance.confidence, "low", "confiança baixa declarada");
+  eq(near3.bench.evidence.overall, "low", "evidência marcada como baixa");
+  eq(near3.inheritance.sourceName, "Orion 4.2", "escolheu o irmão de versão mais próxima");
+  assert(near3.inheritance.proximity > inheritance.proximityScore(near3, view.byKey.get("openrouter/acme/orion-4-1")), "distância menor que a do irmão mais afastado");
+  for (const S of [i18n.PT, i18n.EN]) {
+    const viewS = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now(), strings: S });
+    const card = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(viewS, "lista", { strings: S }));
+    const texts = collectTexts(card);
+    assert(texts.some((t) => t.indexOf(S.inherit.badgeFamily.slice(0, 14)) === 0), "selo de herança com confiança baixa visível");
+    assert(texts.some((t) => t.indexOf("Orion 4.2") >= 0 && t.indexOf("AA") >= 0), "selo registra irmão e fonte");
+    const env = renderEnv(viewS, "detalhe", { strings: S });
+    env.state.detailKey = "openrouter/acme/orion-4-3";
+    const detail = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, env);
+    const dTexts = collectTexts(detail);
+    assert(dTexts.includes(S.inherit.detailTitle), "detalhe identifica origem herdada");
+    assert(dTexts.some((t) => t.indexOf(S.inherit.detailFamily.slice(0, 12)) === 0), "detalhe nomeia o irmão e a fonte");
+    assert(dTexts.some((t) => t.indexOf(S.inherit.detailConfidence.slice(0, 14)) === 0), "detalhe declara a confiança baixa");
+  }
+});
+
+test("herança: dado real sempre vence herdado (preenche só campos faltantes)", () => {
+  const cache = inheritCache(
+    [
+      rawModel("openrouter", "acme/orion-4-1", "Orion 4.1", TIERS_GPT),
+      rawModel("openrouter", "acme/orion-4-2", "Orion 4.2", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Orion 4.1", "Acme", 40, 150), aaRow("Orion 4.2", "Acme", 60, 210)]
+  );
+  // Velocidade real diferente da do irmão (sem casamento AA pelo nome "Orion 4.2").
+  cache.aa.rows = [aaRow("Orion 4.1", "Acme", 40, 150)];
+  cache.openrouter.byId["acme/orion-4-2"] = { name: "Acme: Orion 4.2", ctx: 100000 };
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const m = view.byKey.get("openrouter/acme/orion-4-2");
+  // Sem AA próprio, herda qualidade e velocidade de Orion 4.1.
+  assert(m.bench.hasQuality && m.bench.speed === 150, "herdou os dois campos quando não tinha nenhum");
+  assert(m.inheritance.fields.includes("speed") && m.inheritance.fields.includes("general"), "campos herdados registrados");
+  // Agora com AA próprio só de velocidade (inteligência nula): o dado real vence.
+  cache.aa.rows = [aaRow("Orion 4.1", "Acme", 40, 150), aaRow("Orion 4.2", "Acme", null, 333)];
+  const view2 = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const m2 = view2.byKey.get("openrouter/acme/orion-4-2");
+  eq(m2.bench.speed, 333, "velocidade real não é sobrescrita pela herdada");
+  assert(m2.bench.hasQuality, "qualidade faltante ainda é herdada");
+  assert(!m2.inheritance.fields.includes("speed"), "velocidade real não entra na lista de campos herdados");
+  const covered = view2.byKey.get("openrouter/acme/orion-4-1");
+  assert(!covered.inheritance, "modelo com dado real completo não recebe selo de herança");
+});
+
+test("herança: roteadores e especializados não-chat ficam fora (origem e destino)", () => {
+  const cache = inheritCache(
+    [
+      rawModel("openrouter", "acme/orion-4-1", "Orion 4.1", TIERS_GPT),
+      rawModel("openrouter", "acme/orion-4-2", "Orion 4.2", TIERS_GPT),
+      rawModel("openrouter", "openrouter/auto", "Auto", [{ input: 0, output: 0 }]),
+      rawModel("openrouter", "openrouter/fusion", "Fusion", [{ input: 0, output: 0 }]),
+      rawModel("openrouter", "openrouter/pareto-code", "Pareto Code", [{ input: 0, output: 0 }]),
+      rawModel("openrouter", "openrouter/free", "Free", [{ input: 0, output: 0 }]),
+      rawModel("openrouter", "acme/orion-4-summarize", "Orion 4 Summarize", TIERS_GPT),
+      rawModel("openrouter", "acme/orion-4-embed", "Orion 4 Embed", TIERS_GPT),
+    ],
+    {
+      "openrouter/auto": { name: "Auto", prompt: -1 },
+      "openrouter/fusion": { name: "Fusion", prompt: -1 },
+      "openrouter/pareto-code": { name: "Pareto Code", prompt: -1 },
+    },
+    [aaRow("Orion 4.1", "Acme", 40, 150), aaRow("Orion 4 Summarize", "Acme", 99, 999)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  for (const key of [
+    "openrouter/openrouter/auto", "openrouter/openrouter/fusion", "openrouter/openrouter/pareto-code", "openrouter/openrouter/free",
+    "openrouter/acme/orion-4-summarize", "openrouter/acme/orion-4-embed",
+  ]) {
+    const m = view.byKey.get(key);
+    assert(!m.inheritance || m.inheritance.kind !== "family", "sem herança para " + key);
+  }
+  const sibling = view.byKey.get("openrouter/acme/orion-4-2");
+  eq(sibling.inheritance.sourceName, "Orion 4.1", "herança veio do irmão de chat");
+  eq(sibling.bench.speed, 150, "não pegou velocidade do especializado");
+  assert(inheritance.isRouterOffer(view.byKey.get("openrouter/openrouter/free")), "roteador free detectado por regra");
+  assert(inheritance.isSpecializedNonChat(view.byKey.get("openrouter/acme/orion-4-summarize")), "summarize detectado por regra");
+});
+
+test("herança: variante hipotética nova herda sem mudança de código; geração diferente não", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "lyra-7-1", "Lyra 7.1", TIERS_GPT),
+      rawModel("acme", "lyra-7-2", "Lyra 7.2", TIERS_GPT),
+      rawModel("acme", "lyra-8-1", "Lyra 8.1", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Lyra 7.1", "Acme", 55, 240)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const novel = view.byKey.get("acme/lyra-7-2");
+  assert(novel.bench.hasQuality, "variante nunca listada herdou pela regra");
+  eq(novel.inheritance.sourceName, "Lyra 7.1", "origem registrada");
+  const otherGen = view.byKey.get("acme/lyra-8-1");
+  assert(!otherGen.bench.hasQuality, "geração diferente não herda");
+});
+
+test("herança: dados herdados não viram fonte (sem cascata)", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "tau-1-1", "Tau 1.1", TIERS_GPT),
+      rawModel("acme", "tau-1-2-pro", "Tau 1.2 Pro", TIERS_GPT),
+      rawModel("acme", "tau-1-3-pro", "Tau 1.3 Pro", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Tau 1.1", "Acme", 55, 240)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const real = view.byKey.get("acme/tau-1-1");
+  const mid = view.byKey.get("acme/tau-1-2-pro");
+  const far = view.byKey.get("acme/tau-1-3-pro");
+  assert(mid.bench.hasQuality, "primeiro irmão herdou do real");
+  assert(far.bench.hasQuality, "o próximo também herda, mas somente de fonte real");
+  eq(far.inheritance.sourceKey, real.key, "a fonte é o dado real, nunca o irmão herdado");
+  eq(far.bench.speed, 240, "valor idêntico ao da fonte real");
+  // Proximidade pura preferiria o irmão herdado — é o snapshot de dados reais que impede a cascata.
+  assert(
+    inheritance.proximityScore(far, mid) > inheritance.proximityScore(far, real),
+    "sem o filtro de dado real, o irmão herdado seria escolhido"
+  );
+});
+
+test("herança: textos novos são bilíngues EN/PT-BR e o módulo não tem dependências externas", () => {
+  const pt = i18n.PT.inherit;
+  const en = i18n.EN.inherit;
+  assert(pt && en, "seção inherit existe nos dois idiomas");
+  eq(Object.keys(pt).sort(), Object.keys(en).sort(), "mesmas chaves nos dois idiomas");
+  for (const k of ["badgeAlias", "badgeFamily", "hoverAlias", "hoverFamily", "detailTitle", "detailNoTarget"]) {
+    assert(typeof pt[k] === "string" && typeof en[k] === "string" && pt[k] !== en[k], "texto " + k + " é bilíngue");
+  }
+  const src = require("fs").readFileSync(path.join(root, "core", "inheritance.js"), "utf8");
+  const requires = src.match(/require\(([^)]+)\)/g) || [];
+  for (const r of requires) assert(/^\.\//.test(r.slice(9, -1)), "sem dependências externas: " + r);
+});
+
+test("herança: variante com sufixo herda do irmão base com selo e confiança baixa", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "acme-6-2", "Acme 6.2", TIERS_GPT),
+      rawModel("acme", "acme-6-2-pro", "Acme 6.2 Pro", TIERS_GPT),
+      rawModel("acme", "acme-6-2-prime", "Acme 6.2 Prime", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Acme 6.2", "Acme", 60, 220)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const pro = view.byKey.get("acme/acme-6-2-pro");
+  assert(pro.bench.hasQuality, "sufixo 'pro' herda do irmão base");
+  eq(pro.inheritance.kind, "family", "herança de família registrada");
+  eq(pro.inheritance.confidence, "low", "confiança baixa declarada");
+  eq(pro.inheritance.sourceName, "Acme 6.2", "irmão base registrado como fonte");
+  const prime = view.byKey.get("acme/acme-6-2-prime");
+  assert(prime.bench.hasQuality, "sufixo 'prime' herda do irmão base");
+  eq(prime.inheritance.sourceName, "Acme 6.2", "mesma linha, sufixo como distância");
+  for (const S of [i18n.PT, i18n.EN]) {
+    const viewS = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now(), strings: S });
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(viewS, "lista", { strings: S }));
+    const texts = collectTexts(tree);
+    assert(texts.some((t) => t.indexOf(S.inherit.badgeFamily.slice(0, 14)) === 0), "selo de herança visível");
+    assert(texts.some((t) => t.indexOf("Acme 6.2") >= 0 && t.indexOf("AA") >= 0), "selo registra irmão e fonte");
+  }
+});
+
+test("herança: combinação inédita de modificadores da classe herda sem mudança de código", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "acme-6-2", "Acme 6.2", TIERS_GPT),
+      rawModel("acme", "acme-6-2-ultraspeed-prime", "Acme 6.2 Ultraspeed Prime", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Acme 6.2", "Acme", 60, 220)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const novel = view.byKey.get("acme/acme-6-2-ultraspeed-prime");
+  assert(novel.bench.hasQuality, "combinação nova de modificadores conhecidos herdou pela regra");
+  eq(novel.inheritance.sourceName, "Acme 6.2", "origem registrada");
+  eq(novel.inheritance.confidence, "low", "confiança baixa declarada");
+});
+
+test("herança: token divergente desconhecido veta (falha fechada)", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "acme-6-2", "Acme 6.2", TIERS_GPT),
+      rawModel("acme", "acme-6-2-zorp", "Acme 6.2 Zorp", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Acme 6.2", "Acme", 60, 220)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const unknown = view.byKey.get("acme/acme-6-2-zorp");
+  assert(!unknown.bench.hasQuality && !unknown.inheritance, "sufixo fora da classe de modificadores não herda");
+  eq(inheritance.proximityScore(unknown, view.byKey.get("acme/acme-6-2")), -1, "veto na regra de proximidade");
+});
+
+test("herança: alias sem alvo seguro não herda via família e mantém justificativa", () => {
+  const cache = inheritCache(
+    [
+      rawModel("openrouter", "acme/orfan-latest", "Orfan Latest", TIERS_GPT),
+      rawModel("openrouter", "acme/orfan-1", "Orfan 1", TIERS_GPT),
+    ],
+    { "acme/orfan-latest": { name: "Acme: Orfan Latest", alias: null } },
+    [aaRow("Orfan 1", "Acme", 60, 220)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const alias = view.byKey.get("openrouter/acme/orfan-latest");
+  assert(!alias.bench.hasQuality && alias.bench.speed == null, "família não é porta lateral para alias inseguro");
+  eq(alias.inheritance.kind, "none", "justificativa registrada");
+  eq(alias.inheritance.code, "no-published-target", "motivo do alvo inseguro preservado");
+  for (const S of [i18n.PT, i18n.EN]) {
+    const viewS = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now(), strings: S });
+    const env = renderEnv(viewS, "detalhe", { strings: S });
+    env.state.detailKey = "openrouter/acme/orfan-latest";
+    const tree = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, env);
+    assert(collectTexts(tree).some((t) => t.indexOf(S.inherit.detailNoTarget.slice(0, 18)) === 0), "justificativa visível no detalhe");
+    const list = uiMod.renderPanel({ Memo: (id, ver, fn) => fn() }, renderEnv(viewS, "lista", { strings: S }));
+    assert(!collectTexts(list).some((t) => t.indexOf(S.inherit.badgeFamily.slice(0, 14)) === 0), "sem selo de herança de família");
+  }
+});
+
+test("herança: alvo versionado não herda de fonte sem versão (salvo alvo concreto publicado)", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "nova-2-1", "Nova 2.1", TIERS_GPT),
+      rawModel("acme", "nova-latest", "Nova Latest", TIERS_GPT),
+      rawModel("openrouter", "acme/alfa-latest", "Alfa Latest", TIERS_GPT),
+      rawModel("openrouter", "acme/alfa-4-1", "Alfa 4.1", TIERS_GPT),
+      rawModel("acme", "alfa-latest-base", "Alfa Latest Base", TIERS_GPT),
+    ],
+    { "acme/alfa-latest": { name: "Acme: Alfa Latest", alias: { slug: "acme/alfa-4-1" } }, "acme/alfa-4-1": { name: "Acme: Alfa 4.1", alias: null } },
+    [aaRow("Nova Latest", "Acme", 60, 220), aaRow("Alfa Latest Base", "Acme", 55, 180)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const versioned = view.byKey.get("acme/nova-2-1");
+  assert(!versioned.bench.hasQuality && !versioned.inheritance, "Nova 2.1 não herda de Nova Latest (geração desconhecida)");
+  const published = view.byKey.get("openrouter/acme/alfa-latest");
+  assert(published.bench.hasQuality, "alias com alvo concreto publicado herda mesmo de fonte sem versão");
+  eq(published.inheritance.sourceName, "Alfa Latest Base", "geração confirmada pelo alvo concreto");
+});
+
+test("herança: linhas diferentes da mesma marca não herdam", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "acme-5-flash", "Acme 5 Flash", TIERS_GPT),
+      rawModel("acme", "acme-nemo", "Acme Nemo", TIERS_GPT),
+      rawModel("acme", "acme-a", "Acme A", TIERS_GPT),
+      rawModel("acme", "acme-r", "Acme R", TIERS_GPT),
+      rawModel("acme", "acme-v3-2", "Acme V3.2", TIERS_GPT),
+      rawModel("acme", "acme-r1t2-chimera", "Acme R1T2 Chimera", TIERS_GPT),
+      rawModel("acme", "acme-opus-5-6", "Acme Opus 5.6", TIERS_GPT),
+      rawModel("acme", "acme-sonnet-5-6", "Acme Sonnet 5.6", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Acme 5 Flash", "Acme", 60, 220), aaRow("Acme V3.2", "Acme", 50, 180), aaRow("Acme Opus 5.6", "Acme", 70, 150)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  for (const key of [
+    "acme/acme-nemo", "acme/acme-a", "acme/acme-r", "acme/acme-r1t2-chimera", "acme/acme-sonnet-5-6",
+  ]) {
+    const m = view.byKey.get(key);
+    assert(!m.bench.hasQuality && !m.inheritance, "linha divergente não herda: " + key);
+  }
+});
+
+test("herança: minor distante não veta (penalidade), mas major diferente veta", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "acme-4-1", "Acme 4.1", TIERS_GPT),
+      rawModel("acme", "acme-4-20", "Acme 4.20", TIERS_GPT),
+      rawModel("acme", "acme-5-1", "Acme 5.1", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Acme 4.1", "Acme", 60, 220)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const farMinor = view.byKey.get("acme/acme-4-20");
+  assert(farMinor.bench.hasQuality, "minor 20 herda de minor 1 pelo mesmo major");
+  eq(farMinor.inheritance.sourceName, "Acme 4.1", "fonte registrada");
+  assert(inheritance.proximityScore(farMinor, view.byKey.get("acme/acme-4-1")) > inheritance.proximityScore(farMinor, view.byKey.get("acme/acme-5-1")), "distância de minor é penalidade");
+  const otherMajor = view.byKey.get("acme/acme-5-1");
+  assert(!otherMajor.bench.hasQuality && !otherMajor.inheritance, "major diferente continua veto");
+});
+
+test("herança: escala declarada divergente não herda", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "acme-6-1-235b", "Acme 6.1 235B", TIERS_GPT),
+      rawModel("acme", "acme-6-1-8b", "Acme 6.1 8B", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Acme 6.1 235B", "Acme", 60, 220)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const small = view.byKey.get("acme/acme-6-1-8b");
+  assert(!small.bench.hasQuality && !small.inheritance, "8B não herda de 235B");
+  eq(inheritance.proximityScore(small, view.byKey.get("acme/acme-6-1-235b")), -1, "veto de escala na regra de proximidade");
+});
+
+test("herança: porte divergente nos dois lados (Small × Large) não herda", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "acme-5-small", "Acme 5 Small", TIERS_GPT),
+      rawModel("acme", "acme-5-large", "Acme 5 Large", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Acme 5 Large", "Acme", 60, 220)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const small = view.byKey.get("acme/acme-5-small");
+  assert(!small.bench.hasQuality && !small.inheritance, "Small não herda de Large");
+  eq(inheritance.proximityScore(small, view.byKey.get("acme/acme-5-large")), -1, "veto de porte divergente");
+});
+
+test("herança: faixa divergente nos dois lados (Flash × Pro) não herda", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "acme-5-flash", "Acme 5 Flash", TIERS_GPT),
+      rawModel("acme", "acme-5-pro", "Acme 5 Pro", TIERS_GPT),
+      rawModel("acme", "acme-5-base", "Acme 5", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Acme 5 Pro", "Acme", 60, 220)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const flash = view.byKey.get("acme/acme-5-flash");
+  assert(!flash.bench.hasQuality && !flash.inheritance, "Flash não herda de Pro");
+  assert(view.byKey.get("acme/acme-5-base").bench.hasQuality, "Flash × base (um lado só) continua heredando");
+});
+
+test("herança: papel divergente nos dois lados (Coder × Chat) não herda", () => {
+  const cache = inheritCache(
+    [
+      rawModel("acme", "acme-5-coder", "Acme 5 Coder", TIERS_GPT),
+      rawModel("acme", "acme-5-chat", "Acme 5 Chat", TIERS_GPT),
+      rawModel("acme", "acme-5-base", "Acme 5", TIERS_GPT),
+    ],
+    {},
+    [aaRow("Acme 5 Chat", "Acme", 60, 220)]
+  );
+  const view = catalog.buildViewModel({ cache: cache, manual: inheritManual, now: Date.now() });
+  const coder = view.byKey.get("acme/acme-5-coder");
+  assert(!coder.bench.hasQuality && !coder.inheritance, "Coder não herda de Chat");
+  eq(inheritance.proximityScore(coder, view.byKey.get("acme/acme-5-chat")), -1, "veto de papel divergente");
+  assert(view.byKey.get("acme/acme-5-base").bench.hasQuality, "Coder × base (um lado só) continua heredando");
+});
 
 // ---------------------------------------------------------------------------
 // Execução
