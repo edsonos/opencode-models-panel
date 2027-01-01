@@ -337,6 +337,19 @@ function computeBenchFromCandidates(candidates, ctx) {
   };
 }
 
+// Índices AA/LMArena são reconstruídos só quando os dados mudam (o cache é o
+// mesmo objeto durante toda a sessão do painel). Sempre feitos fora da herança,
+// para não repetir trabalho síncrono a cada atualização de selos ou preferências.
+let indicesMemo = null;
+function getSourceIndices(aaRows, lmData) {
+  if (indicesMemo && indicesMemo.aaRows === aaRows && indicesMemo.lmData === lmData) return indicesMemo;
+  const aaIndex = buildAaIndex(aaRows);
+  const aaDist = buildAaDistributions(aaRows);
+  const lmStore = buildLmStore(lmData);
+  indicesMemo = { aaRows: aaRows, aaIndex: aaIndex, aaDist: aaDist, lmData: lmData, lmStore: lmStore };
+  return indicesMemo;
+}
+
 /** Constrói a visão completa. `manual` = { aliases, planConfig, freeConfig, lmSnapshot, localFallback }. */
 function buildViewModel(opts) {
   const cache = opts.cache || {};
@@ -347,8 +360,6 @@ function buildViewModel(opts) {
   const orMap = (cache.openrouter && cache.openrouter.byId) || {};
   const mdMap = (cache.modelsdev && cache.modelsdev.byKey) || {};
   const aaRows = cache.aa && Array.isArray(cache.aa.rows) ? cache.aa.rows : [];
-  const aaIndex = buildAaIndex(aaRows);
-  const aaDist = buildAaDistributions(aaRows);
   const healthByKey = health.normalizeHealth(cache.health).byKey;
 
   let lmSource = "embutido";
@@ -362,7 +373,10 @@ function buildViewModel(opts) {
     lmData = { categories: manual.lmSnapshot.categories };
     lmSource = "embutido";
   }
-  const lmStore = buildLmStore(lmData);
+  const indices = getSourceIndices(aaRows, lmData);
+  const aaIndex = indices.aaIndex;
+  const aaDist = indices.aaDist;
+  const lmStore = indices.lmStore;
   const isPlan = buildPlanMatcher(manual.planConfig);
   // Regra de free tier VIGENTE = freeConfig.js instalado + ajustes locais confirmados
   // pela verificação automática (freeVerify.overrides no cache); o freeConfig nunca é reescrito.

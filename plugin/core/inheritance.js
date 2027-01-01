@@ -67,9 +67,36 @@ const JUSTIFICATION_CODES = new Set([
   "no-published-target", "target-not-concrete", "ambiguous-name", "no-covered-sibling", "excluded",
 ]);
 
+// Memoização de tokenização/normalização por nome: a herança compara cada oferta
+// contra centenas de irmãos, então sem cache o mesmo nome é retokenizado milhares
+// de vezes (O(N²) de regex/NFD). O limite mantém a memória contida em catálogos grandes.
+const MAX_NAME_CACHE = 4096;
+const tokensCache = new Map();
+const descriptorCache = new Map();
+const versionCache = new Map();
+const sizeCache = new Map();
+const normCache = new Map();
+
+function nameKey(name) {
+  return String(name == null ? "" : name);
+}
+
+function normCached(value) {
+  const key = nameKey(value);
+  let out = normCache.get(key);
+  if (out === undefined) {
+    out = normText(key);
+    if (normCache.size < MAX_NAME_CACHE) normCache.set(key, out);
+  }
+  return out;
+}
+
 /** Tokens do nome: preserva números com ponto ("3.8") e remove tags entre parênteses. */
-function tokensOf(name) {
-  let s = String(name == null ? "" : name).trim();
+function tokensOfRaw(name) {
+  const key = nameKey(name);
+  const cached = tokensCache.get(key);
+  if (cached) return cached;
+  let s = key.trim();
   s = s.replace(/\s*\([^()]*\)/g, " ");
   const colon = s.indexOf(":");
   if (colon > 0 && colon <= 40) s = s.slice(colon + 1);
@@ -90,32 +117,46 @@ function tokensOf(name) {
     if (m) out.push(m[1], m[2]);
     else out.push(t);
   }
+  if (tokensCache.size < MAX_NAME_CACHE) tokensCache.set(key, out);
   return out;
 }
 
+function tokensOf(name) {
+  return tokensOfRaw(name).slice();
+}
+
 /** Tokens de linha/variante do nome, sem versão, data nem tamanho (mantém marca com versão embutida: qwen3.8). */
-function descriptorTokens(name) {
-  return tokensOf(name).filter((t) => {
+function descriptorTokensRaw(name) {
+  const key = nameKey(name);
+  const cached = descriptorCache.get(key);
+  if (cached) return cached;
+  const out = tokensOfRaw(key).filter((t) => {
     if (/^v?\d+(\.\d+)?$/.test(t)) return false; // 3.8, v4, 0813, 2507, 1214
     if (/^[a-z]?\d+(\.\d+)?b$/.test(t)) return false; // 27b, a22b, 0.6b
     return true;
   });
+  if (descriptorCache.size < MAX_NAME_CACHE) descriptorCache.set(key, out);
+  return out;
+}
+
+function descriptorTokens(name) {
+  return descriptorTokensRaw(name).slice();
 }
 
 /** Linha-base do modelo (sem modificadores de variante/estado). */
 function familyStem(name) {
-  return descriptorTokens(name).filter((t) => !MODIFIER_TOKENS.has(t)).join(" ");
+  return descriptorTokensRaw(name).filter((t) => !MODIFIER_TOKENS.has(t)).join(" ");
 }
 
 /** Modificadores de variante/estado presentes no nome. */
 function variantTokens(name) {
-  return descriptorTokens(name).filter((t) => MODIFIER_TOKENS.has(t));
+  return descriptorTokensRaw(name).filter((t) => MODIFIER_TOKENS.has(t));
 }
 
 /** Prefixo comum de linha, tokens divergentes e distância de sufixo entre duas ofertas. */
 function lineDistance(a, b) {
-  const A = descriptorTokens(a);
-  const B = descriptorTokens(b);
+  const A = descriptorTokensRaw(a);
+  const B = descriptorTokensRaw(b);
   let p = 0;
   while (p < A.length && p < B.length && A[p] === B[p]) p++;
   if (!p) return null;
@@ -132,26 +173,34 @@ function lineDistance(a, b) {
 
 /** Versão principal/menor do nome, quando declarada (null para aliases sem versão). */
 function versionOf(name) {
-  for (const t of tokensOf(name)) {
+  const key = nameKey(name);
+  if (versionCache.has(key)) return versionCache.get(key);
+  let res = null;
+  for (const t of tokensOfRaw(key)) {
     if (/^[a-z]?\d+(\.\d+)?b$/.test(t)) continue; // tamanho (27b, a22b), não versão
     let m = t.match(/^v(\d+)(?:\.(\d+))?[a-z]?$/);
-    if (m) return { major: Number(m[1]), minor: m[2] != null ? Number(m[2]) : null };
+    if (m) { res = { major: Number(m[1]), minor: m[2] != null ? Number(m[2]) : null }; break; }
     m = t.match(/^(\d+)\.(\d+)[a-z]{0,3}$/); // 3.8, 4.6v
-    if (m) return { major: Number(m[1]), minor: Number(m[2]) };
+    if (m) { res = { major: Number(m[1]), minor: Number(m[2]) }; break; }
     m = t.match(/^\d{1,2}$/);
-    if (m) return { major: Number(m[0]), minor: null };
+    if (m) { res = { major: Number(m[0]), minor: null }; break; }
     m = t.match(/^\d+[a-z]{1,3}$/); // 5v, 4v
-    if (m) return { major: Number(m[0].match(/\d+/)[0]), minor: null };
+    if (m) { res = { major: Number(m[0].match(/\d+/)[0]), minor: null }; break; }
   }
-  return null;
+  if (versionCache.size < MAX_NAME_CACHE) versionCache.set(key, res);
+  return res;
 }
 
 /** Tokens de tamanho declarados no nome ("235b", "a22b"); usados para não cruzar escalas. */
 function sizeTokens(name) {
+  const key = nameKey(name);
+  const cached = sizeCache.get(key);
+  if (cached) return cached;
   const out = [];
-  for (const t of tokensOf(name)) {
+  for (const t of tokensOfRaw(key)) {
     if (/^[a-z]?\d+(\.\d+)?b$/.test(t)) out.push(t);
   }
+  if (sizeCache.size < MAX_NAME_CACHE) sizeCache.set(key, out);
   return out;
 }
 
@@ -164,7 +213,7 @@ function isRouterOffer(m) {
   if (!m) return false;
   if (m.router) return true;
   const tail = idTail(m.id).toLowerCase();
-  const nameTokens = tokensOf(m.name);
+  const nameTokens = tokensOfRaw(m.name);
   if (ROUTER_TOKENS.has(tail) || nameTokens.some((t) => ROUTER_TOKENS.has(t))) return true;
   // "openrouter/free" é o roteador gratuito (não é modelo concreto).
   if (tail === "free" && String(m.providerId || "") === "openrouter") return true;
@@ -175,7 +224,7 @@ function isSpecializedNonChat(m) {
   if (!m) return false;
   if (m.embedding || m.local) return true;
   const text = String(m.id || "") + " " + String(m.name || "");
-  const norm = " " + normText(text) + " ";
+  const norm = " " + normCached(text) + " ";
   return SPECIALIZED_PATTERNS.some((re) => re.test(norm));
 }
 
@@ -202,8 +251,8 @@ function aliasBaseName(m) {
   s = s.replace(/(?:^|[\s-_])latest$/i, "").trim();
   const tail = idTail(String(m.id || "").replace(/^\s*~+/, ""));
   const idBase = tail.replace(/(?:^|[-_])latest$/i, "").replace(/[-_]+$/, "");
-  const byName = normText(s);
-  const byId = normText(idBase);
+  const byName = normCached(s);
+  const byId = normCached(idBase);
   return byName || byId;
 }
 
@@ -238,6 +287,7 @@ function resolveAliasTarget(m, ctx) {
   const orById = ctx.orById || {};
   const byKey = ctx.byKey || new Map();
   const realBench = ctx.realBench || new Map();
+  const eligibleOf = ctx.eligibleOf || isEligible;
   const orRec = orById[m.id] || null;
 
   // 1) Alvo publicado (mesma regra da saúde: concreto, presente no catálogo, sem alias encadeado).
@@ -245,7 +295,7 @@ function resolveAliasTarget(m, ctx) {
   if (published) {
     const target =
       (ctx.models || []).find((x) => x.providerId === "openrouter" && x.id === published) || byKey.get(published) || null;
-    if (target && isEligible(target)) {
+    if (target && eligibleOf(target)) {
       const b = realBench.get(target.key) || (ctx.computeBenchForTarget && ctx.computeBenchForTarget(published));
       return {
         safe: true,
@@ -257,7 +307,7 @@ function resolveAliasTarget(m, ctx) {
       };
     }
     const direct = ctx.computeBenchForTarget && ctx.computeBenchForTarget(published);
-    if (direct && isEligible(direct.model) && hasRealData(direct.bench)) {
+    if (direct && eligibleOf(direct.model) && hasRealData(direct.bench)) {
       return {
         safe: true,
         targetKey: direct.model.key,
@@ -277,13 +327,13 @@ function resolveAliasTarget(m, ctx) {
   if (!base) return { safe: false, code: "no-published-target" };
   const matches = [];
   for (const cand of ctx.models || []) {
-    if (cand.key === m.key || !isEligible(cand) || isAliasOffer(cand, orById[cand.id])) continue;
+    if (cand.key === m.key || !eligibleOf(cand) || isAliasOffer(cand, orById[cand.id])) continue;
     const b = realBench.get(cand.key);
     if (!hasRealData(b)) continue;
-    const names = [normText(cand.name)];
+    const names = [normCached(cand.name)];
     const rec = orById[cand.id];
     if (rec && rec.name) {
-      const stripped = normText(rec.name.split(":").slice(1).join(":"));
+      const stripped = normCached(rec.name.split(":").slice(1).join(":"));
       if (stripped) names.push(stripped);
     }
     if (names.includes(base)) matches.push(cand);
@@ -294,7 +344,7 @@ function resolveAliasTarget(m, ctx) {
   }
   if (matches.length > 1) {
     // Vários provedores para o MESMO nome concreto ainda são um único alvo por nome.
-    const unique = new Set(matches.map((x) => normText(x.name)));
+    const unique = new Set(matches.map((x) => normCached(x.name)));
     if (unique.size === 1) {
       const sameProv = matches.find((x) => x.providerId === m.providerId);
       const target = sameProv || matches[0];
@@ -311,8 +361,56 @@ function resolveAliasTarget(m, ctx) {
  * minor como penalidade (não veto). Vetos: major diferente ou escala declarada divergente.
  * Um irmão idêntico a menos de versão sempre vence uma variante com sufixo diferente.
  */
+/** Mesmo cálculo de lineDistance, sobre descritores já prontos (evita retokenizar). */
+function lineDistanceFromDesc(A, B) {
+  if (!A.length || !B.length || A[0] !== B[0]) return null;
+  let p = 0;
+  while (p < A.length && p < B.length && A[p] === B[p]) p++;
+  const divergentA = A.slice(p);
+  const divergentB = B.slice(p);
+  return {
+    prefix: p,
+    distance: divergentA.length + divergentB.length,
+    divergent: divergentA.concat(divergentB),
+    divergentA: divergentA,
+    divergentB: divergentB,
+  };
+}
+
+/**
+ * Pré-computa, uma vez por montagem, os dados derivados das ofertas elegíveis com
+ * dado real e um índice pelo primeiro token descritivo. Como proximityScore exige
+ * prefixo comum >= 1, só o balde do mesmo primeiro token pode produzir herança —
+ * o resultado é idêntico ao scan completo, sem O(N²) de regex/comparações.
+ */
+function prepareCandidates(models, realBench) {
+  const eligible = new Map();
+  const real = [];
+  const byFirst = new Map();
+  for (const m of models) {
+    const ok = isEligible(m);
+    eligible.set(m.key, ok);
+    if (!ok) continue;
+    const b = realBench.get(m.key);
+    if (!hasRealData(b)) continue;
+    const entry = {
+      model: m,
+      bench: b,
+      desc: descriptorTokensRaw(m.name),
+      version: versionOf(m.name),
+      sizes: sizeTokens(m.name),
+    };
+    real.push(entry);
+    const first = entry.desc[0] || "";
+    let bucket = byFirst.get(first);
+    if (!bucket) { bucket = []; byFirst.set(first, bucket); }
+    bucket.push(entry);
+  }
+  return { eligible: eligible, real: real, byFirst: byFirst };
+}
+
 function proximityScore(target, cand, opts) {
-  const dist = lineDistance(target.name, cand.name);
+  const dist = lineDistanceFromDesc(descriptorTokensRaw(target.name), cand.desc || descriptorTokensRaw(cand.name));
   if (!dist || dist.distance > MAX_VARIANT_DISTANCE) return -1;
   // Falha fechada: divergência só é sufixo quando TODOS os tokens divergentes
   // pertencem à classe de modificadores de variante. Token de linha desconhecido veta.
@@ -323,14 +421,14 @@ function proximityScore(target, cand, opts) {
   const roleB = dist.divergentB.filter((t) => ROLE_SIZE_TOKENS.has(t));
   if (roleA.length && roleB.length && roleA.some((t) => !roleB.includes(t))) return -1;
   const va = versionOf(target.name);
-  const vb = versionOf(cand.name);
+  const vb = cand.version !== undefined ? cand.version : versionOf(cand.name);
   if (va && vb && va.major !== vb.major) return -1;
   // Alvo com geração declarada não herda de fonte sem versão, salvo quando o
   // alvo concreto publicado confirma a geração (opts.allowVersionless).
   if (va && !vb && !(opts && opts.allowVersionless)) return -1;
   // Não cruza escalas declaradas (ex.: 8B não herda de 235B).
   const sa = sizeTokens(target.name);
-  const sb = sizeTokens(cand.name);
+  const sb = cand.sizes || sizeTokens(cand.name);
   if (sa.length && sb.length && sa.join(" ") !== sb.join(" ")) return -1;
 
   let score = 200 - dist.distance * VARIANT_PENALTY;
@@ -348,25 +446,29 @@ function proximityScore(target, cand, opts) {
   } else if (va && !vb) {
     score -= 4;
   }
-  if (target.providerId === cand.providerId) score += 2;
-  if (cand.bench && cand.bench.lm && cand.bench.aa) score += 1;
+  const cm = cand.model || cand;
+  if (target.providerId === cm.providerId) score += 2;
+  const cb = cand.bench || cm.bench;
+  if (cb && cb.lm && cb.aa) score += 1;
   return score;
 }
 
 /** Escolhe o irmão real mais próximo que realmente preenche um campo faltante (sem cascata). */
-function chooseFamilySibling(target, models, realBench, need, opts) {
+function chooseFamilySibling(target, models, realBench, need, opts, prepared) {
   const needed = need || missingUsefulFields(target.bench);
   let best = null;
   let bestScore = -1;
-  for (const cand of models) {
-    if (cand.key === target.key || !isEligible(cand)) continue;
-    const b = realBench.get(cand.key);
+  const pool = prepared ? (prepared.byFirst.get(descriptorTokensRaw(target.name)[0] || "") || []) : models;
+  for (const item of pool) {
+    const cand = prepared ? item.model : item;
+    if (cand.key === target.key || !(prepared ? prepared.eligible.get(cand.key) : isEligible(cand))) continue;
+    const b = prepared ? item.bench : realBench.get(cand.key);
     if (!hasRealData(b)) continue;
     const supplies =
       (needed.includes("dims") && DIM_KEYS.some((k) => b.dims && b.dims[k] != null)) ||
       (needed.includes("speed") && b.speed != null);
     if (!supplies) continue;
-    const score = proximityScore(target, cand, opts);
+    const score = proximityScore(target, prepared ? item : cand, opts);
     if (score < 0) continue;
     if (!best || score > bestScore || (score === bestScore && cand.key < best.model.key)) {
       best = { model: cand, bench: b, score: score };
@@ -440,11 +542,13 @@ function applyInheritance(models, ctx) {
   const orById = ctx.orById || {};
   const byKey = ctx.byKey || new Map(models.map((m) => [m.key, m]));
   const realBench = ctx.realBench || new Map(models.map((m) => [m.key, m.bench]));
+  const prepared = prepareCandidates(models, realBench);
+  const eligibleOf = (x) => (prepared.eligible.has(x.key) ? prepared.eligible.get(x.key) : isEligible(x));
   let aliasCount = 0;
   let familyCount = 0;
 
   for (const m of models) {
-    if (!isEligible(m)) {
+    if (!eligibleOf(m)) {
       if (!m.router && isSpecializedNonChat(m)) {
         m.inheritance = { kind: "excluded", code: "excluded" };
       }
@@ -453,7 +557,7 @@ function applyInheritance(models, ctx) {
     const own = m.bench;
     if (!missingUsefulFields(own).length) continue;
 
-    const alias = isAliasOffer(m, orById[m.id]) ? resolveAliasTarget(m, Object.assign({}, ctx, { byKey, realBench })) : null;
+    const alias = isAliasOffer(m, orById[m.id]) ? resolveAliasTarget(m, Object.assign({}, ctx, { byKey, realBench, eligibleOf })) : null;
     // Falha fechada: alias sem alvo seguro NUNCA herda via família — a justificativa fica.
     if (alias && !alias.safe) {
       m.inheritance = { kind: "none", code: alias.code, alias: true };
@@ -482,7 +586,7 @@ function applyInheritance(models, ctx) {
       const probe = alias && alias.safe && byKey.get(alias.targetKey) ? byKey.get(alias.targetKey) : m;
       // Só um alvo concreto publicado com geração confirmada autoriza fonte sem versão.
       const allowVersionless = !!(alias && alias.via === "published-target" && versionOf(probe.name));
-      const sibling = chooseFamilySibling(probe, models, realBench, missingUsefulFields(m.bench), { allowVersionless: allowVersionless });
+      const sibling = chooseFamilySibling(probe, models, realBench, missingUsefulFields(m.bench), { allowVersionless: allowVersionless }, prepared);
       if (sibling && mergeInherited(m, sibling.model, sibling.bench, {
         kind: "family",
         via: "closest-sibling",
@@ -522,6 +626,7 @@ module.exports = {
   sourceLabels,
   hasRealData,
   resolveAliasTarget,
+  prepareCandidates,
   proximityScore,
   chooseFamilySibling,
   applyInheritance,

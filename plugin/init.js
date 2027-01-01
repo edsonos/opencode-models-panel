@@ -253,16 +253,10 @@ module.exports = plugin.defineWindow((ctx) => {
         models: viewData.models,
         orById: (cache.openrouter && cache.openrouter.byId) || {},
         now: () => Date.now(),
-        onUpdate: (st) => {
-          cache.health = st;
-          rebuild();
-          changed.Fire();
-        },
+        onUpdate: (st) => applyHealth(st),
       });
       if (res && res.state) {
-        cache.health = res.state;
-        rebuild();
-        changed.Fire();
+        applyHealth(res.state);
         if (res.changed) persistHealth();
       }
     } catch (e) {
@@ -291,6 +285,19 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function rebuild() {
     viewData = buildViewModel({ cache: cache || {}, manual: manual, now: openedAt, strings: strings });
+  }
+
+  // Só o selo de saúde mudou: atualiza os campos na visão já montada, sem
+  // reconstruir catálogo, índices nem herança (o host derruba o plugin se um
+  // único trecho síncrono passar de 250ms sem await).
+  function applyHealth(st) {
+    if (!cache) return;
+    cache.health = st;
+    const norm = health.normalizeHealth(st);
+    viewData.health = norm;
+    const byKey = norm.byKey || {};
+    for (const m of viewData.models) m.health = byKey[m.key] || null;
+    changed.Fire();
   }
 
   function isLive() {
