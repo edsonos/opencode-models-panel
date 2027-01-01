@@ -9,7 +9,7 @@ com preço, contexto, capacidades e benchmarks — e explica cada recomendação
 
 [English](README.md) · **Português (Brasil)**
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.18.1-8a5cf6)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.18.2-8a5cf6)
 [![npm](https://img.shields.io/npm/v/opencode-models-panel?color=cb3837)](https://www.npmjs.com/package/opencode-models-panel)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
