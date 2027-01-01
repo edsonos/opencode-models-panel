@@ -15,7 +15,7 @@ with pricing, context, capabilities and benchmarks — and explains every recomm
 [![OpenCode plugin](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-2ea043)
-![Tests](https://img.shields.io/badge/tests-155%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-175%20passing-brightgreen)
 
 ![Models panel in English](docs/screenshots/en-list.png)
 
@@ -105,7 +105,22 @@ recommendation.
 Every card shows price with its origin, cost in your scenario (USD and an approximate
 BRL value), scenario fit, capabilities and the performance subcard —
 **General / Writing / Coding / Agent / Docs** — with profile score, speed and evidence
-confidence. Nothing is invented: without a reliable match, the card says "No benchmark".
+confidence. Nothing is invented: direct name matching never merges generations or "Pro" variants;
+when neither a direct match nor a safe inheritance applies, the card says "No benchmark".
+
+### Coverage inheritance, fail-closed
+
+A catalog offer with no direct benchmark match can inherit the missing quality and speed
+fields from a close relative: first the concrete target of a `~...-latest` alias (published
+in the catalog or an unambiguous name match), then the closest covered sibling by the
+family/version rule (same generation, scale and role class, with only known variant modifiers
+differing). Inherited data always carries a visible **inherited data** badge declaring the
+origin and its benchmark sources, with declared confidence — **low** for family inheritance
+(alias inheritance uses the target's declared confidence). Real measurements always win,
+inheritance is one level only (inherited data never becomes a source for others), and routers
+and specialized non-chat models stay out. When the target is unsafe, ambiguous or there is no
+covered sibling, the offer stays **No benchmark** and the details view explains why — nothing
+is guessed.
 
 There are **6 profiles** (writing, coding, agent, research, quick & cheap, balanced) and
 **8 sortings** — including **Response time** — always with the recommendation's reason in one line.
@@ -233,7 +248,7 @@ behind.
 ## Development
 
 ```bash
-node tests/run-tests.js   # 155 unit tests
+node tests/run-tests.js   # 175 unit tests
 node tests/smoke.js       # full review over the real local cache
 ```
 

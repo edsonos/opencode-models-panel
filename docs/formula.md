@@ -1,7 +1,7 @@
 # Fórmula do ranking do painel Modelos
 
 A mesma explicação aparece no painel, no botão **Critérios** e na tela **Ajuda**.
-Nenhuma nota é inventada: quando um modelo não tem correspondência confiável nas bases de benchmark, ele fica **Sem benchmark** e vai para o fim das ordenações por qualidade.
+Nenhuma nota é inventada: quando um modelo não tem correspondência confiável nas bases de benchmark, o painel tenta a herança de cobertura por regra (seção 10.1); só se não houver origem segura ele fica **Sem benchmark** e vai para o fim das ordenações por qualidade.
 
 ## 1. Percentis (notas de 0 a 100)
 
@@ -101,6 +101,7 @@ Cada modelo é avaliado contra os limites informados (catálogo → OpenRouter �
 - **Atualidade**: medição com mais de 365 dias cai **um** nível (nunca sobe).
 - **Artificial Analysis** não publica amostra por modelo: nível “não informada”, com a data da coleta e a versão do índice como contexto.
 - **Confiança geral do modelo** = melhor nível entre as fontes que publicam amostra. No card, aparece de forma compacta no rodapé do quadro lateral (`evid. alta`), sem a quantidade de amostras (`n=`), não no topo.
+- **Dado herdado** (seção 10.1): quando só os campos faltantes vêm de um parente próximo, o cartão traz selo visível com origem declarada e fontes; na herança de família a confiança é **baixa** por declaração, e a herança nunca sobrescreve uma medição própria.
 - Métricas de fontes diferentes **não são equivalentes**: Elo e score da LMArena medem preferência humana em comparações aos pares; o índice da AA é um composto próprio. Os percentis são calculados dentro de cada base, nunca entre bases. A confiança **não altera** os pesos do ranking.
 
 ## 7. Economia, recomendação e custo-benefício
@@ -127,7 +128,7 @@ Entre os modelos filtrados com nota e custo numérico (gratuito = US$ 0, pago = 
 | Velocidade (benchmark) | maior `mean_output_tokens_per_second` da AA; sem dado vai para o fim |
 | Tempo de resposta | faixas do selo de saúde: rápida/operacional → lenta → degradada → **Sem dados** no fim; desempate detalhado na seção 12 |
 
-Nas ordenações por qualidade (Recomendado, Desempenho, Custo-benefício), modelos **Sem benchmark** vão para o fim, em ordem alfabética. Modelos inviáveis continuam aparecendo em todas as ordenações (o selo **INVIÁVEL** explica o motivo).
+Nas ordenações por qualidade (Recomendado, Desempenho, Custo-benefício), modelos **Sem benchmark** (sem casamento direto nem herança segura) vão para o fim, em ordem alfabética. Modelos inviáveis continuam aparecendo em todas as ordenações (o selo **INVIÁVEL** explica o motivo).
 
 ## 10. Correspondência de nomes (aliases)
 
@@ -138,9 +139,26 @@ O nome do catálogo conectado é comparado com as bases nesta ordem:
 3. alias do OpenRouter (`alias_target`) para modelos `~...-latest`;
 4. alias manual revisado em `plugin/manual/aliases.js` (com nota e confiança).
 
-Não há correspondência aproximada automática: gerações diferentes, snapshots diferentes e modos “Pro” não são unidos. Se nenhuma etapa casar, o modelo fica **Sem benchmark**.
+Não há correspondência aproximada automática no casamento direto: gerações diferentes, snapshots diferentes e modos “Pro” **não são unidos**. Para ofertas sem dado, a herança de cobertura por regra (seção 10.1) pode preencher **somente os campos faltantes** a partir de um parente próximo, com selo visível, origem declarada e fail-closed; se nenhuma etapa casar nem herdar com segurança, o modelo fica **Sem benchmark**.
 
-**Modelos locais do Ollama** (aba **Todos**, com selo `LOCAL`, e aba **Locais**) usam o mesmo casamento, sempre pelo nome-base (`bonsai-2.5:27b`, sem a tag da variante), nesta ordem:
+### 10.1 Herança de cobertura (fail-closed)
+
+Aplica-se às ofertas conversacionais do catálogo (não a roteadores nem a especializados não-chat; modelos locais do Ollama usam o mapa manual da seção 10.2). A herança é derivada de regra, sem lista de modelos, e segue esta ordem:
+
+1. **Alias** (`~...-latest`, `-latest` ou equivalente): herda dos campos faltantes do **alvo concreto seguro** — alvo publicado no catálogo do OpenRouter (`alias_target`), validado como concreto, ou correspondência inequívoca de nome entre as ofertas concretas do catálogo. Confiança declarada: `high` para alvo publicado, `medium` para correspondência de nome.
+2. **Família/versão**: se ainda faltar qualidade ou velocidade, herda os campos faltantes do **irmão coberto mais próximo** com dado real (LMArena/AA), pela proximidade de prefixo de linha, distância de sufixo de variante (no máximo 2 tokens divergentes, todos da classe de modificadores conhecidos) e penalidade por versão minor. Confiança declarada: **baixa**.
+
+Regras invioláveis:
+
+- **Dado real sempre vence**: a herança nunca sobrescreve valor medido, só preenche campos ausentes.
+- **Um nível, sem cascata**: só ofertas com dado real participam como origem; dado herdado nunca vira fonte para outro modelo.
+- **Vetos fail-closed**: geração major diferente, alvo versionado sem fonte versionada (salvo alvo concreto publicado), escala declarada divergente (ex.: 8B × 235B), porte/faixa/papel divergente nos dois lados (Small × Large, Flash × Pro, Coder × Chat) ou token divergente fora da classe de modificadores conhecidos não herdam.
+- **Alias sem alvo seguro não cai para família**: continua sem dado e registra a justificativa (`no-published-target`, `target-not-concrete`, `ambiguous-name`, `no-covered-sibling`, `excluded`), exibida na tela de detalhes.
+- **Selo e origem declarada**: todo dado herdado aparece com selo visível (`dado herdado de <origem> (<fontes>)`, com `· confiança baixa` na herança de família); o hover e os detalhes mostram o nome/id da origem, as fontes (LMArena/AA), a regra aplicada e a confiança declarada. Os campos herdados entram na nota e na recomendação da oferta do catálogo com essa ressalva explícita — diferente do fallback manual dos modelos locais, que é só referência.
+
+### 10.2 Modelos locais do Ollama
+
+Modelos locais do Ollama (aba **Todos**, com selo `LOCAL`, e aba **Locais**) usam o mesmo casamento, sempre pelo nome-base (`bonsai-2.5:27b`, sem a tag da variante), nesta ordem:
 
 1. nome-base normalizado;
 2. alias manual revisado (mesma tabela acima);
@@ -161,6 +179,7 @@ Sem correspondência (etapas 1–4), o cartão mostra **“sem dados de ranking�
 - A confiança da evidência é heurística (seção 6) e **não** muda os pesos de nada.
 - Preço de cache só entra como melhor caso (seção 4.3).
 - Limites desconhecidos são informados, não presumidos (seção 5).
+- Herança de cobertura (seção 10.1) é aproximação por regra, não medição da oferta: preenche só campos faltantes, declara origem e confiança baixa na herança de família, e nunca substitui dado real nem inventa dado em caso inseguro.
 
 ## 12. Selo de resposta e ordenação por tempo de resposta
 

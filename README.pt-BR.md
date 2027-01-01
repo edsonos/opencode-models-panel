@@ -15,7 +15,7 @@ com preço, contexto, capacidades e benchmarks — e explica cada recomendação
 [![Plugin OpenCode](https://img.shields.io/badge/OpenCode-Desktop%20plugin-8a5cf6?labelColor=1d2233)](https://opencode.ai)
 ![UI](https://img.shields.io/badge/UI-EN%20%7C%20PT--BR-2ea043)
 ![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-2ea043)
-![Testes](https://img.shields.io/badge/testes-155%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-175%20passando-brightgreen)
 
 ![Painel de Modelos em português](docs/screenshots/pt-list.png)
 
@@ -104,8 +104,22 @@ sempre com selo visível de **ranking herdado** e confiança baixa declarada. A 
 Cada cartão mostra preço com origem, custo no seu cenário (US$ e valor aproximado em
 reais), encaixe no cenário, capacidades e o subcard de desempenho —
 **Geral / Escrita / Código / Agente / Docs** — com nota do perfil, velocidade e
-confiança da evidência. Nada é inventado: sem correspondência confiável, o cartão diz
+confiança da evidência. Nada é inventado: o casamento direto não une gerações nem modos
+“Pro”; quando não há nem correspondência confiável nem herança segura, o cartão diz
 "Sem benchmark".
+
+### Herança de cobertura, fail-closed
+
+Uma oferta do catálogo sem benchmark próprio pode herdar só os campos faltantes de qualidade
+e velocidade de um parente próximo: primeiro o alvo concreto de um alias `~...-latest`
+(publicado no catálogo ou casamento inequívoco de nome), depois o irmão coberto mais próximo
+pela regra de família/versão (mesma geração, escala e classe de papel, divergindo só em
+modificadores de variante conhecidos). O dado herdado sempre traz um selo visível de **dado
+herdado**, com origem declarada e fontes de benchmark, e confiança declarada — **baixa** na
+herança de família (na herança de alias, a confiança declarada do alvo). Dado medido sempre
+vence, a herança é de um nível só (dado herdado nunca vira fonte para outros) e roteadores e
+especializados não-chat ficam fora. Sem alvo seguro, com ambiguidade ou sem irmão coberto, a
+oferta continua **Sem benchmark** e a tela de detalhes explica o motivo — nada é adivinhado.
 
 São **6 perfis** (redação, programação, agente, pesquisa, tarefa rápida e barata,
 equilíbrio geral) e **8 ordenações** — incluindo **Tempo de resposta** —, sempre com o
@@ -234,7 +248,7 @@ trás.
 ## Desenvolvimento
 
 ```bash
-node tests/run-tests.js   # 155 testes de unidade
+node tests/run-tests.js   # 175 testes de unidade
 node tests/smoke.js       # revisão completa sobre o cache local real
 ```
 
