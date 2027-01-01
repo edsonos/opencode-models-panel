@@ -67,7 +67,6 @@ if (!view.models.length) {
 
 // ---------------------------------------------------------------------------
 console.log("== 2) Sanidade de cada modelo ==");
-const BAD_STR = /(undefined|\bNaN\b|null(?=[a-z])|^-+$)/i;
 for (const m of view.models) {
   const texts = [
     m.name, m.fullId, m.badgeText, m.providerLabel,
@@ -167,8 +166,8 @@ timed("textos de cartão/detalhe", () => {
     const e = ev.byKey.get(m.key);
     const lines = [
       uiMod.priceLine(m),
-      uiMod.scenarioCostText(m, e.cost, pricing.getScenario("codigo"), 400000, 80000),
-      rank.shortReason(m, e, ev.profile, "Sessão longa de código"),
+      uiMod.scenarioCostText(e.cost, pricing.getScenario("codigo"), 400000, 80000),
+      rank.shortReason(e, ev.profile, "Sessão longa de código"),
       uiMod.scoreParts(m).join(" · "),
       m.warnings.join(" "),
     ];
@@ -178,7 +177,7 @@ timed("textos de cartão/detalhe", () => {
     // cenários
     for (const sc of pricing.SCENARIOS) {
       const c = pricing.costWithBrl(m, sc.input, sc.output, 5.45);
-      const t = uiMod.scenarioCostText(m, c, sc, sc.input, sc.output);
+      const t = uiMod.scenarioCostText(c, sc, sc.input, sc.output);
       if (/\bundefined\b|\bNaN\b/.test(t)) problem("cenário com undefined/NaN em " + m.key + ": " + t);
       if (c.kind === "paid" && c.usd != null && c.usd < 0) problem("custo negativo em " + m.key);
     }
@@ -244,7 +243,6 @@ note("sem AA: LMArena sozinha dá notas (" + withQ + " modelos)");
 
 // ---------------------------------------------------------------------------
 console.log("== 8) Vazamento de chaves ==");
-const keyMarkers = cacheRaw.includes("ARTIFICIAL_ANALYSIS_API_KEY") && /"aa_|"hf_|"sk-or-/;
 const viewStr = JSON.stringify(view).slice(0, 2000000);
 for (const marker of ["aa_d", "hf_J", "sk-or-v1", "ARTIFICIAL_ANALYSIS_API_KEY\":", "HUGGING_FACE_TOKEN\":"]) {
   if (viewStr.includes(marker) && marker !== "ARTIFICIAL") problem("marca de chave na visão: " + marker);

@@ -7,7 +7,7 @@
 const { fetchAa } = require("./aa.js");
 const { fetchLmarena } = require("./lmarena.js");
 const ollama = require("./ollama.js");
-const { DAY_MS, deepClone, numOrNull } = require("./util.js");
+const { DAY_MS, deepClone, numOrNull, delay, withTimeout } = require("./util.js");
 const { fmtIsoDate, fmtDate, fmtDateTime } = require("./format.js");
 const { PT, fill } = require("./i18n.js");
 
@@ -29,30 +29,6 @@ const SOURCE_LABELS = {
   lmarena: "LMArena (preferência humana)",
   ollama: "Ollama local",
 };
-
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** Limita o tempo total de uma fonte (a promessa original continua em segundo plano e é ignorada). */
-function withTimeout(promise, ms, label) {
-  let timer = null;
-  const guard = new Promise((resolve, reject) => {
-    timer = setTimeout(() => reject(new Error("tempo esgotado (" + Math.round(ms / 1000) + " s) em " + label)), ms);
-  });
-  // Evita "unhandled rejection" quando a fonte perde a corrida para o tempo limite.
-  Promise.resolve(promise).catch(() => {});
-  return Promise.race([promise, guard]).then(
-    (v) => {
-      if (timer) clearTimeout(timer);
-      return v;
-    },
-    (e) => {
-      if (timer) clearTimeout(timer);
-      throw e;
-    }
-  );
-}
 
 const DEFAULT_TIMEOUTS = { openrouter: 25000, modelsdev: 60000, aa: 65000, lmarena: 60000 };
 

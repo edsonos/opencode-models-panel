@@ -5,7 +5,7 @@
 // 6 categorias: geral, escrita criativa, código, webdev, agente e documentos.
 
 const { sourceKeys } = require("./normalize.js");
-const { numOrNull, round } = require("./util.js");
+const { numOrNull, round, delay } = require("./util.js");
 
 const DATASET = "lmarena-ai/leaderboard-dataset";
 
@@ -17,15 +17,6 @@ const LM_CATEGORIES = [
   { id: "agent", label: "Agente", config: "agent", where: "\"category\"='overall'", metric: "score" },
   { id: "document", label: "Documentos", config: "document", where: "\"category\"='overall'", metric: "elo" },
 ];
-
-const LM_CATEGORY_LABELS = LM_CATEGORIES.reduce((acc, c) => {
-  acc[c.id] = c.label;
-  return acc;
-}, {});
-
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /**
  * Busca os dados de uma categoria (paginando de 100 em 100 pelo endpoint /filter).
@@ -216,7 +207,6 @@ function lmLatestDate(lm) {
 
 module.exports = {
   LM_CATEGORIES,
-  LM_CATEGORY_LABELS,
   fetchLmarena,
   fetchCategory,
   buildLmStore,

@@ -113,18 +113,6 @@ function fmtIsoDate(iso) {
   return m[3] + "/" + m[2] + "/" + m[1];
 }
 
-function ageText(fromMs, nowMs) {
-  if (!fromMs) return "nunca";
-  const diff = Math.max(0, nowMs - fromMs);
-  const min = Math.floor(diff / 60000);
-  if (min < 1) return "agora há pouco";
-  if (min < 60) return "há " + min + " min";
-  const h = Math.floor(min / 60);
-  if (h < 24) return "há " + h + " h";
-  const d = Math.floor(h / 24);
-  return d === 1 ? "há 1 dia" : "há " + d + " dias";
-}
-
 module.exports = {
   setLocale,
   fmtNumber,
@@ -139,5 +127,4 @@ module.exports = {
   fmtTime,
   fmtDateTime,
   fmtIsoDate,
-  ageText,
 };

@@ -10,14 +10,6 @@ const fmt = require("./format.js");
 const health = require("./health.js");
 const { PT, fill } = require("./i18n.js");
 
-const DIMENSION_LABELS = {
-  general: "Geral",
-  writing: "Escrita",
-  coding: "Código",
-  agentic: "Agente",
-  documents: "Documentos",
-};
-
 const PROFILES = [
   {
     id: "geral",
@@ -358,7 +350,7 @@ function efficientFrontier(models, evaluation) {
 }
 
 /** Motivo curto da recomendação, exibido no cartão quando ordenado por "Recomendado". */
-function shortReason(model, e, profile, scenarioLabel, S) {
+function shortReason(e, profile, scenarioLabel, S) {
   const R = (S && S.reason) || PT.reason;
   if (!e) return "";
   if (e.fit && e.fit.status === "infeasible") return fill(R.infeasible, { sc: scenarioLabel || "" });
@@ -375,7 +367,6 @@ function shortReason(model, e, profile, scenarioLabel, S) {
 }
 
 module.exports = {
-  DIMENSION_LABELS,
   PROFILES,
   SORTS,
   getProfile,

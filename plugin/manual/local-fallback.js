@@ -1,4 +1,4 @@
-// Gerado a partir de local-fallback.json (mantido como referência)
+// Mapa manual — fonte oficial editável (carregado por init.js)
 module.exports = {
   "version": 1,
   "updated": "2026-12-31",

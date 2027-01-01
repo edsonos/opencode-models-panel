@@ -101,7 +101,7 @@ function fitWhy(S, fit) {
 }
 
 /** Frase do encaixe; sem o travessão sobrando quando não há motivo a mostrar. */
-function fitPhrase(S, tpl, params) {
+function fitPhrase(tpl, params) {
   const text = fill(tpl, params);
   return params.why ? text : text.replace(/\s*—\s*$/, "");
 }
@@ -381,8 +381,6 @@ function byTab(models, tab, favs, now) {
       return models.filter((m) => m.className === "paid");
     case "assinatura":
       return models.filter((m) => m.className === "plan");
-    case "conectados":
-      return models.filter((m) => m.connected);
     case "favoritos":
       return models.filter((m) => favs.includes(m.key));
     case "locais":
@@ -577,7 +575,7 @@ function renderList(ui, env) {
   header.push(statusBlock(ui, env, data));
 
   // Painel de Critérios abrem logo abaixo do botão, que mora na linha de cima.
-  if (state.ui.criteriaOpen) header.push(criteriaPanel(ui, env, data, evaluation, frontier, scenario, profile));
+  if (state.ui.criteriaOpen) header.push(criteriaPanel(ui, env, data, evaluation, frontier, profile));
 
   // Busca: ocupa a linha inteira — os demais controles moram na linha de baixo,
   // junto de Perfil e Ordenar.
@@ -675,7 +673,7 @@ function renderList(ui, env) {
 
   // O painel de Filtros abre logo abaixo da linha de baixo, onde fica o botão
   // (o de Critérios abre na linha de cima, junto do seu botão).
-  if (state.ui.filtersOpen) header.push(filtersPanel(ui, env, data));
+  if (state.ui.filtersOpen) header.push(filtersPanel(ui, env));
 
   const headerBox = ui.col({ w: "full", px: 12, pt: 10, pb: 8, gap: 7, border: "border-weak", borderWidth: 0 }, header);
 
@@ -1131,7 +1129,7 @@ function statusBlock(ui, env, data) {
   return ui.col({ w: "full", gap: 3 }, children);
 }
 
-function filtersPanel(ui, env, data) {
+function filtersPanel(ui, env) {
   const S = env.strings;
   const prefs = env.prefs;
   const actions = env.actions;
@@ -1188,7 +1186,7 @@ function filtersPanel(ui, env, data) {
   ]);
 }
 
-function criteriaPanel(ui, env, data, evaluation, frontier, scenario, profile) {
+function criteriaPanel(ui, env, data, evaluation, frontier, profile) {
   const S = env.strings;
   const prefs = env.prefs;
   const sortId = prefs.sort;
@@ -1486,7 +1484,7 @@ function sourceSuffix(m, data) {
   return bits.length ? " (" + bits.join(" · ") + ")" : "";
 }
 
-function scenarioCostText(m, cost, scenario, tokensIn, tokensOut, Sx) {
+function scenarioCostText(cost, scenario, tokensIn, tokensOut, Sx) {
   const S = Sx || PT;
   const label = scenarioLabelOf(S, scenario);
   const toks = fmt.fmtTokens(tokensIn) + " / " + fmt.fmtTokens(tokensOut);
@@ -1602,7 +1600,7 @@ function renderCard(ui, env, fam, evaluation, ctx, frontier) {
   const evCompact = evidenceCompact(S, m.bench && m.bench.evidence ? m.bench.evidence : null);
   const reason =
     ctx.sort === "recomendado" && e
-      ? rank.shortReason(m, e, { id: ctx.profile.id, label: profileLabelOf(S, ctx.profile.id) }, scenarioLabelOf(S, ctx.scenario), S)
+      ? rank.shortReason(e, { id: ctx.profile.id, label: profileLabelOf(S, ctx.profile.id) }, scenarioLabelOf(S, ctx.scenario), S)
       : "";
   const limitText =
     (m.limit.context != null ? fill(S.card.context, { v: fmt.fmtTokens(m.limit.context) }) : S.card.contextNone) +
@@ -1930,21 +1928,21 @@ function renderDetail(ui, env) {
         ui.text(scenarioLabelOf(S, s), { size: 12, w: 170 }),
         ui.text(fill(S.detail.tokens, { in: fmt.fmtTokens(s.input), out: fmt.fmtTokens(s.output) }), { size: 11, color: "text-weak", w: 130 }),
         ui.badge({ key: "fit-" + s.id, text: fitBadgeText(S, sFit), variant: fitVariant(sFit.status) }),
-        ui.text(scenarioCostText(m, c, s, s.input, s.output, S).replace(prefix, ""), { size: 12, grow: 1, wrap: true }),
+        ui.text(scenarioCostText(c, s, s.input, s.output, S).replace(prefix, ""), { size: 12, grow: 1, wrap: true }),
       ])
     );
   });
   if (e) {
     scenRows.push(
       ui.text(
-        fill(S.detail.customLine, { toks: fmt.fmtTokens(prefs.tokensIn) + " / " + fmt.fmtTokens(prefs.tokensOut), cost: scenarioCostText(m, e.cost, scenario, prefs.tokensIn, prefs.tokensOut, S), fx: fmt.fmtNumber(prefs.fx, 2) }),
+        fill(S.detail.customLine, { toks: fmt.fmtTokens(prefs.tokensIn) + " / " + fmt.fmtTokens(prefs.tokensOut), cost: scenarioCostText(e.cost, scenario, prefs.tokensIn, prefs.tokensOut, S), fx: fmt.fmtNumber(prefs.fx, 2) }),
         { size: 11, color: "text-weak", wrap: true }
       )
     );
     if (e.fit) {
       scenRows.push(
         ui.text(
-          fitPhrase(S, S.fit.line, {
+          fitPhrase(S.fit.line, {
             sc: scenarioLabelOf(S, scenario),
             toks: fmt.fmtTokens(prefs.tokensIn) + " / " + fmt.fmtTokens(prefs.tokensOut),
             status: fitLong(S, e.fit.status),
@@ -1970,7 +1968,7 @@ function renderDetail(ui, env) {
   ];
   if (e && e.fit) {
     limBits.push({
-      text: fitPhrase(S, S.detail.fitLine, {
+      text: fitPhrase(S.detail.fitLine, {
         sc: scenarioLabelOf(S, scenario),
         toks: fmt.fmtTokens(prefs.tokensIn) + " / " + fmt.fmtTokens(prefs.tokensOut),
         status: fitLong(S, e.fit.status),
@@ -2105,7 +2103,7 @@ function renderDetail(ui, env) {
 // ---------------------------------------------------------------------------
 
 /** Célula de nota para a comparação: número + barra fina colorida. */
-function scoreBarCell(ui, S, v) {
+function scoreBarCell(ui, v) {
   if (v == null) return ui.text("—", { size: 12 });
   return ui.col({ gap: 2, grow: 1 }, [
     ui.text(round0(v) + "/100", { size: 12, mono: true, tabular: true }),
@@ -2201,13 +2199,13 @@ function renderCompare(ui, env) {
       })
     )
   );
-  rows.push(compareRow(ui, R.general, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.general : null))));
-  rows.push(compareRow(ui, R.writing, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.writing : null))));
-  rows.push(compareRow(ui, R.coding, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.coding : null))));
-  rows.push(compareRow(ui, R.agentic, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.agentic : null))));
-  rows.push(compareRow(ui, R.documents, models.map((m) => scoreBarCell(ui, S, m.dims ? m.dims.documents : null))));
+  rows.push(compareRow(ui, R.general, models.map((m) => scoreBarCell(ui, m.dims ? m.dims.general : null))));
+  rows.push(compareRow(ui, R.writing, models.map((m) => scoreBarCell(ui, m.dims ? m.dims.writing : null))));
+  rows.push(compareRow(ui, R.coding, models.map((m) => scoreBarCell(ui, m.dims ? m.dims.coding : null))));
+  rows.push(compareRow(ui, R.agentic, models.map((m) => scoreBarCell(ui, m.dims ? m.dims.agentic : null))));
+  rows.push(compareRow(ui, R.documents, models.map((m) => scoreBarCell(ui, m.dims ? m.dims.documents : null))));
   rows.push(compareRow(ui, R.speed, models.map((m) => (m.bench.speed != null ? fill(R.speedCell, { v: fmt.fmtSpeed(m.bench.speed), t: fmt.fmtTtft(m.bench.ttft) }) : R.speedNone))));
-  rows.push(compareRow(ui, fill(R.profile, { p: profileLabelOf(S, evaluation.profile.id) }), models.map((m) => scoreBarCell(ui, S, (evaluation.byKey.get(m.key) || {}).quality || null))));
+  rows.push(compareRow(ui, fill(R.profile, { p: profileLabelOf(S, evaluation.profile.id) }), models.map((m) => scoreBarCell(ui, (evaluation.byKey.get(m.key) || {}).quality || null))));
   rows.push(
     compareRow(
       ui,
@@ -2497,6 +2495,7 @@ function renderHelp(ui, env) {
 }
 
 module.exports = {
+  TAB_IDS,
   renderPanel,
   filterBase,
   byTab,

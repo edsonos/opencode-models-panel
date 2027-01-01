@@ -29,17 +29,6 @@ function hasSource(providerId) {
   return SOURCE_PROVIDERS.indexOf(String(providerId || "")) >= 0;
 }
 
-function emptyHealth() {
-  return {
-    schema: 1,
-    fetchedAt: null,
-    sweepFetchedAt: null,
-    sweepSignature: null,
-    byKey: {},
-    meta: { status: null, lastSuccess: null, lastAttempt: null, error: null, hasKey: null },
-  };
-}
-
 function normalizeHealth(raw) {
   const h = raw && typeof raw === "object" ? raw : {};
   const byKey = {};
@@ -214,7 +203,9 @@ function resolveOpenRouterTarget(model, orById) {
   return target;
 }
 
-/** Pool com concorrência limitada; interrompe tudo ao receber 429. */
+/** Pool com concorrência limitada; interrompe tudo ao receber 429.
+ *  Não é unificado com freeverify.runPool: aqui um 429 aborta o rastreio e os
+ *  resultados são acumulados por chegada; lá não há aborto e o índice é preservado. */
 async function runPool(items, worker, concurrency) {
   const limit = Math.max(1, concurrency || MAX_CONCURRENCY);
   let cursor = 0;
@@ -475,7 +466,6 @@ module.exports = {
   OPENCODE_STATUS_URL,
   SOURCE_PROVIDERS,
   hasSource,
-  emptyHealth,
   normalizeHealth,
   classifyOpenRouter,
   classifyOpenCode,

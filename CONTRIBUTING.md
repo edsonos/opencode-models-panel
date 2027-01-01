@@ -18,7 +18,7 @@ O plugin em si roda dentro do OpenCode Desktop (contrato de GUI 1.22+). Aponte a
 - `plugin/core/` — toda a lógica (classificação, preços, ranking, fontes, catálogo, `inheritance.js` para a herança de cobertura por regra e `health.js` para o selo de resposta). Sem UI, sem rede acoplada: fácil de testar.
 - `plugin/ui.js` — telas (lista, detalhes, comparação, ajuda).
 - `plugin/core/i18n.js` — dicionários de idioma. Um novo idioma = um novo objeto de strings (veja `PT` e `EN`).
-- `plugin/manual/` — tabelas curadas (aliases de nomes, provedores de plano, snapshot LMArena).
+- `plugin/manual/` — tabelas curadas em `.js` (fonte oficial editável, carregada por `init.js`): `aliases.js`, `planConfig.js`, `freeConfig.js`, `lmSnapshot.js`, `local-fallback.js` e `seed.js`. Não há cópias `.json` paralelas.
 
 ## Regras do projeto
 

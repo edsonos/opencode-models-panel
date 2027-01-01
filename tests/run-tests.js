@@ -675,7 +675,7 @@ test("visão: sem dados de benchmark, o modelo recebe 'Sem benchmark' no motivo"
   const e = ev.byKey.get(m.key);
   eq(e.quality, null);
   eq(e.recommended, null);
-  assert(/Sem benchmark/.test(rank.shortReason(m, e, ev.profile, "Conversão curta")), "motivo deveria dizer Sem benchmark");
+  assert(/Sem benchmark/.test(rank.shortReason(e, ev.profile, "Conversão curta")), "motivo deveria dizer Sem benchmark");
 });
 
 // ---------------------------------------------------------------------------
@@ -839,7 +839,7 @@ test("limites: modelo inviável sai da recomendação e da fronteira, mas contin
   assert(view.byKey.has(m.key), "continua na listagem");
   assert(rank.sortModels(view.models, "desempenho", ev).some((x) => x.key === m.key), "continua na ordenação por desempenho");
   assert(!rank.efficientFrontier(view.models, ev).some((p) => p.key === m.key), "inviável não pode estar na fronteira");
-  assert(/Não cabe no cenário/.test(rank.shortReason(m, e, ev.profile, "Conversão curta")), "motivo curto deveria explicar a inviabilidade");
+  assert(/Não cabe no cenário/.test(rank.shortReason(e, ev.profile, "Conversão curta")), "motivo curto deveria explicar a inviabilidade");
 });
 
 test("limites: inviável fica fora da fronteira mesmo com nota alta e preço zero", () => {
@@ -2001,18 +2001,6 @@ test("interface: controles (Perfil, Ordenar, Cenário, Filtro, Critérios, Prove
   const keys = subtreeKeys(found);
   assert(keys.has("prov-group"), "o grupo do provedor com as tags está nessa linha");
   // A busca ocupa toda a horizontal: o próprio campo tem largura total (sem box no meio).
-  const findNode = (node, pred) => {
-    if (node == null || typeof node !== "object") return null;
-    if (Array.isArray(node)) {
-      for (const n of node) {
-        const hit = findNode(n, pred);
-        if (hit) return hit;
-      }
-      return null;
-    }
-    if (pred(node)) return node;
-    return findNode(node.children, pred);
-  };
   const field = findNode(tree, (n) => n.type === "field");
   assert(field, "o campo de busca existe");
   eq(field.props.w, "full", "o campo de busca ocupa toda a horizontal da linha");
@@ -2514,7 +2502,7 @@ test("interface: ajuda abre com conteúdo útil, blocos clicáveis e seta de abe
 });
 
 // ---------------------------------------------------------------------------
-// 6i. Fallback de ranking para modelos locais (mapa manual local-fallback.json)
+// 6i. Fallback de ranking para modelos locais (mapa manual local-fallback.js)
 // ---------------------------------------------------------------------------
 
 test("ollama: localCandidatesWithFallback usa o mapa manual quando não casa exato", () => {
@@ -3079,11 +3067,11 @@ function fvView(cache) {
 // ---------------------------------------------------------------------------
 
 function okResp(json, status) {
-  return { ok: true, status: status || 200, json: json };
+  return resp(json, status || 200);
 }
 
 function errResp(status) {
-  return { ok: false, status: status, json: null };
+  return resp(null, status);
 }
 
 const OR_EP = (status, up5, ttftP50, name) => ({

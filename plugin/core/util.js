@@ -3,7 +3,31 @@
 // Funções básicas compartilhadas. Este arquivo não depende do OpenCode nem de rede.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const HOUR_MS = 60 * 60 * 1000;
+
+/** Espera assíncrona simples (ms), compartilhada por retries e polling. */
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Limita o tempo total de uma promessa (a original continua em segundo plano e é ignorada). */
+function withTimeout(promise, ms, label) {
+  let timer = null;
+  const guard = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("tempo esgotado (" + Math.round(ms / 1000) + " s) em " + label)), ms);
+  });
+  // Evita "unhandled rejection" quando a fonte perde a corrida para o tempo limite.
+  Promise.resolve(promise).catch(() => {});
+  return Promise.race([promise, guard]).then(
+    (v) => {
+      if (timer) clearTimeout(timer);
+      return v;
+    },
+    (e) => {
+      if (timer) clearTimeout(timer);
+      throw e;
+    }
+  );
+}
 
 /** Texto normalizado para comparação de nomes: minúsculas, sem acentos/pontuação. */
 function normText(value) {
@@ -91,15 +115,10 @@ function deepClone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
 }
 
-function isoDay(ms) {
-  const d = new Date(ms);
-  const p = (n) => String(n).padStart(2, "0");
-  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
-}
-
 module.exports = {
   DAY_MS,
-  HOUR_MS,
+  delay,
+  withTimeout,
   normText,
   parseName,
   stripVendorPrefix,
@@ -110,5 +129,4 @@ module.exports = {
   percentileOf,
   percentileFromRank,
   deepClone,
-  isoDay,
 };

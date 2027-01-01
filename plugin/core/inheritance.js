@@ -63,9 +63,6 @@ const SPECIALIZED_PATTERNS = [
 ];
 
 const DIM_KEYS = ["general", "writing", "coding", "agentic", "documents"];
-const JUSTIFICATION_CODES = new Set([
-  "no-published-target", "target-not-concrete", "ambiguous-name", "no-covered-sibling", "excluded",
-]);
 
 // Memoização de tokenização/normalização por nome: a herança compara cada oferta
 // contra centenas de irmãos, então sem cache o mesmo nome é retokenizado milhares
@@ -121,10 +118,6 @@ function tokensOfRaw(name) {
   return out;
 }
 
-function tokensOf(name) {
-  return tokensOfRaw(name).slice();
-}
-
 /** Tokens de linha/variante do nome, sem versão, data nem tamanho (mantém marca com versão embutida: qwen3.8). */
 function descriptorTokensRaw(name) {
   const key = nameKey(name);
@@ -137,20 +130,6 @@ function descriptorTokensRaw(name) {
   });
   if (descriptorCache.size < MAX_NAME_CACHE) descriptorCache.set(key, out);
   return out;
-}
-
-function descriptorTokens(name) {
-  return descriptorTokensRaw(name).slice();
-}
-
-/** Linha-base do modelo (sem modificadores de variante/estado). */
-function familyStem(name) {
-  return descriptorTokensRaw(name).filter((t) => !MODIFIER_TOKENS.has(t)).join(" ");
-}
-
-/** Modificadores de variante/estado presentes no nome. */
-function variantTokens(name) {
-  return descriptorTokensRaw(name).filter((t) => MODIFIER_TOKENS.has(t));
 }
 
 /** Prefixo comum de linha, tokens divergentes e distância de sufixo entre duas ofertas. */
@@ -479,7 +458,7 @@ function chooseFamilySibling(target, models, realBench, need, opts, prepared) {
 }
 
 /** Campos realmente herdados (nunca sobrescreve valor medido). */
-function mergeInherited(m, sourceModel, sourceBench, info) {
+function mergeInherited(m, sourceBench, info) {
   const bench = m.bench;
   const fields = [];
   const dims = bench.dims || {};
@@ -567,7 +546,7 @@ function applyInheritance(models, ctx) {
     if (alias && alias.safe) {
       const sourceModel = byKey.get(alias.targetKey) || null;
       const sourceBench = alias.externalBench || realBench.get(alias.targetKey);
-      if (sourceBench && sourceModel && mergeInherited(m, sourceModel, sourceBench, {
+      if (sourceBench && sourceModel && mergeInherited(m, sourceBench, {
         kind: "alias",
         via: alias.via,
         sourceKey: sourceModel.key,
@@ -587,7 +566,7 @@ function applyInheritance(models, ctx) {
       // Só um alvo concreto publicado com geração confirmada autoriza fonte sem versão.
       const allowVersionless = !!(alias && alias.via === "published-target" && versionOf(probe.name));
       const sibling = chooseFamilySibling(probe, models, realBench, missingUsefulFields(m.bench), { allowVersionless: allowVersionless }, prepared);
-      if (sibling && mergeInherited(m, sibling.model, sibling.bench, {
+      if (sibling && mergeInherited(m, sibling.bench, {
         kind: "family",
         via: "closest-sibling",
         sourceKey: sibling.model.key,
@@ -611,11 +590,6 @@ module.exports = {
   ROLE_SIZE_TOKENS,
   ROUTER_TOKENS,
   SPECIALIZED_PATTERNS,
-  JUSTIFICATION_CODES,
-  tokensOf,
-  descriptorTokens,
-  familyStem,
-  variantTokens,
   lineDistance,
   versionOf,
   isRouterOffer,

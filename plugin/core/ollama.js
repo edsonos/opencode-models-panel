@@ -10,7 +10,7 @@
 //   - O /api/show complementa o /api/tags com contexto e capacidades quando existe;
 //     se falhar para um modelo, só esse modelo fica sem os detalhes.
 
-const { numOrNull } = require("./util.js");
+const { numOrNull, withTimeout } = require("./util.js");
 
 const OLLAMA_BASE = "http://localhost:11434";
 // Reconsulta o Ollama no máximo a cada 15 min ao abrir o painel: é local e barato,
@@ -21,25 +21,6 @@ const OLLAMA_RECHECK_MS = 15 * 60 * 1000;
  *  É o ÚNICO critério que une variantes (mesmo modelo, contextos diferentes);
  *  tamanhos (27b vs 14b) e quantizações continuam itens separados. */
 const CTX_SUFFIX_RE = /[-_](\d+(?:\.\d+)?[km])$/i;
-
-/** Limita o tempo de uma promessa (a original continua em segundo plano e é ignorada). */
-function withTimeout(promise, ms, label) {
-  let timer = null;
-  const guard = new Promise((resolve, reject) => {
-    timer = setTimeout(() => reject(new Error("tempo esgotado (" + Math.round(ms / 1000) + " s) em " + label)), ms);
-  });
-  Promise.resolve(promise).catch(() => {});
-  return Promise.race([promise, guard]).then(
-    (v) => {
-      if (timer) clearTimeout(timer);
-      return v;
-    },
-    (e) => {
-      if (timer) clearTimeout(timer);
-      throw e;
-    }
-  );
-}
 
 /** Separa o nome local em base e sufixo de contexto ("...:27b-32k" -> { base, tag }). */
 function localBaseName(name) {
@@ -193,7 +174,7 @@ async function fetchOllamaTags(http) {
 }
 
 /** POST /api/show — detalhes de um modelo (contexto e capacidades). null = sem detalhe. */
-async function fetchOllamaShow(http, name, nowFn) {
+async function fetchOllamaShow(http, name) {
   try {
     const resp = await http.FetchAsync({
       url: OLLAMA_BASE + "/api/show",

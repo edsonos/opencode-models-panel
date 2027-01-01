@@ -7,21 +7,7 @@
 // importante do que insistir dentro da mesma janela fixa de 24 h.
 
 const { sourceKeys, parseName } = require("./normalize.js");
-const { numOrNull } = require("./util.js");
-
-// Ordem das colunas nas linhas guardadas no cache (arrays para ocupar menos espaço).
-const AA_COLS = [
-  "name",
-  "creator",
-  "intelligence",
-  "coding",
-  "agentic",
-  "speed",
-  "ttft",
-  "inputPrice",
-  "outputPrice",
-  "releaseDate",
-];
+const { numOrNull, delay } = require("./util.js");
 
 // Catálogo de avaliações que a API pode trazer; hoje só o índice de inteligência está preenchido.
 const AA_EVAL_FIELDS = {
@@ -143,10 +129,6 @@ function buildAaDistributions(rows) {
   agentic.sort((a, b) => a - b);
   speed.sort((a, b) => a - b);
   return { intelligence: intel, coding: coding, agentic: agentic, speed: speed };
-}
-
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function statusMessage(status) {
@@ -272,7 +254,6 @@ async function fetchAa(http, apiKey, deps) {
 }
 
 module.exports = {
-  AA_COLS,
   AA_EVAL_FIELDS,
   DAY_MS,
   LOW_REMAINING,

@@ -16,6 +16,7 @@ const { SCENARIOS } = require("./core/pricing.js");
 const { PROFILES } = require("./core/rank.js");
 const { getStrings, detectLocale, fill } = require("./core/i18n.js");
 const fmtCore = require("./core/format.js");
+const { delay } = require("./core/util.js");
 
 const manual = {
   aliases: require("./manual/aliases.js"),
@@ -51,7 +52,6 @@ const DEFAULT_PREFS = {
   filters: { provider: "all", minContext: 0, tools: false, vision: false },
 };
 
-const TAB_IDS = ["todos", "novos", "gratuitos", "pagos", "assinatura", "favoritos", "locais"];
 const SORT_IDS = ["recomendado", "desempenho", "custo-beneficio", "custo", "recente", "contexto", "velocidade", "tempo-resposta"];
 
 function clampNum(value, min, max, fallback) {
@@ -72,7 +72,7 @@ function normalizePrefs(raw) {
   if (PROFILE_ALIAS[p.profile]) p.profile = PROFILE_ALIAS[p.profile];
   if (!PROFILES.some((x) => x.id === p.profile)) p.profile = "geral";
   if (!SCENARIOS.some((x) => x.id === p.scenario)) p.scenario = "codigo";
-  if (!TAB_IDS.includes(p.tab)) p.tab = "todos";
+  if (!panelView.TAB_IDS.includes(p.tab)) p.tab = "todos";
   if (!SORT_IDS.includes(p.sort)) p.sort = "recomendado";
   if (!["auto", "pt", "en"].includes(p.lang)) p.lang = "auto";
   // Provedor tri-estado: aceita qualquer id não-vazio vindo do catálogo (google,
@@ -87,10 +87,6 @@ function normalizePrefs(raw) {
   p.tokensOut = clampNum(p.tokensOut, 100, 200000, 80000);
   p.fx = clampNum(p.fx, 4, 8, 5.45);
   return p;
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function plog(message) {
@@ -452,7 +448,7 @@ module.exports = plugin.defineWindow((ctx) => {
   async function waitBrieflyForServer() {
     for (let i = 0; i < 5; i++) {
       if (isLive()) return true;
-      await sleep(300);
+      await delay(300);
     }
     return isLive();
   }
@@ -646,7 +642,7 @@ module.exports = plugin.defineWindow((ctx) => {
       changed.Fire();
     },
     setTab: (v) => {
-      prefs.tab = TAB_IDS.includes(v) ? v : "todos";
+      prefs.tab = panelView.TAB_IDS.includes(v) ? v : "todos";
       savePrefs();
       changed.Fire();
     },
@@ -952,7 +948,7 @@ module.exports = plugin.defineWindow((ctx) => {
           }
         }
       } catch (e) {}
-      if (i < 9) await sleep(300);
+      if (i < 9) await delay(300);
     }
   }
 

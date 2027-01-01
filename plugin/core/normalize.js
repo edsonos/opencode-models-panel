@@ -48,7 +48,7 @@ function sourceKeys(name, org) {
  * 1) nome do catálogo (sem "Free" final)
  * 2) nome do catálogo como está
  * 3) alias do OpenRouter (modelos "latest" / "~...")
- * 4) alias manual revisado (manual/aliases.json)
+ * 4) alias manual revisado (manual/aliases.js)
  */
 function buildCandidates(model, orRecord, aliasEntries) {
   const out = [];

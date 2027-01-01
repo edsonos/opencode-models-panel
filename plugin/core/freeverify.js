@@ -56,14 +56,7 @@ const PROBE_TIMEOUT = 12; // segundos por sonda
 const PROBE_CONCURRENCY = 2; // sondas simultâneas no máximo
 const MAX_INCONCLUSIVE = 3; // tentativas inconclusivas antes de presumir gratuito (sem ajuste)
 
-const REASON_TEXT = {
-  "no-key": "sem chave",
-  "rate-limit": "limite de requisições (429)",
-  auth: "chave recusada",
-  net: "sem resposta do provedor",
-  http: "erro HTTP do provedor",
-  unknown: "resultado inconclusivo",
-};
+const REASON_TEXT = PT.status.freeReason;
 
 // --------------------------------------------------------------------------- parsers
 
@@ -481,7 +474,9 @@ async function probeOne(http, provider, id, key, nvList) {
   return { api: api, reason: api === "unknown" ? unknownReason(status) : null, status: status };
 }
 
-/** Fila com concorrência limitada (sem repetição e sem espera entre chamadas). */
+/** Fila com concorrência limitada (sem repetição e sem espera entre chamadas),
+ *  com índice preservado e sem aborto por 429 (cada sonda decide seu próprio
+ *  inconclusivo). Difere de health.runPool, que interrompe tudo em 429. */
 async function runPool(items, limit, worker) {
   const results = new Array(items.length);
   let next = 0;

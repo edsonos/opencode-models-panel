@@ -4,6 +4,26 @@
 // O padrão é o português; o inglês é escolhido pelo seletor PT/EN do cabeçalho ou pela
 // detecção automática do idioma do app (App.Locale()).
 
+// Motivos de conferência do free tier: uma única definição por idioma, usada
+// tanto pelo relatório (refresh.fv.reason) quanto pelo aviso (status.freeReason)
+// e pelo módulo freeverify.
+const FREE_REASON_PT = {
+  "no-key": "sem chave",
+  "rate-limit": "limite de requisições (429)",
+  auth: "chave recusada",
+  net: "sem resposta do provedor",
+  http: "erro HTTP do provedor",
+  unknown: "resultado inconclusivo",
+};
+const FREE_REASON_EN = {
+  "no-key": "no key",
+  "rate-limit": "rate limit (429)",
+  auth: "key rejected",
+  net: "no response from provider",
+  http: "provider HTTP error",
+  unknown: "inconclusive result",
+};
+
 const PT = {
   meta: { name: "Português (Brasil)", short: "PT" },
   classify: { free: "GRATUITO", paid: "PAGO POR USO", plan: "ASSINATURA/PLANO", router: "ROTEADOR · PREÇO VARIÁVEL" },
@@ -25,7 +45,6 @@ const PT = {
     subtitle: "só o que você pode usar no seu OpenCode",
     update: "Atualizar dados",
     updating: "Atualizando…",
-    updateHelp: "Força a atualização de todas as fontes agora",
     updateHelpFree: "Free tier pode estar desatualizado: atualiza as fontes e confere as regras do Google AI Studio e da NVIDIA",
     help: "Ajuda: fontes, fórmula e limitações",
     compare: "Comparar ({n})",
@@ -57,14 +76,7 @@ const PT = {
     warnFreeAuth: "A chave do free tier foi recusada pelo provedor: confira GOOGLE_AI_STUDIO_API_KEY / NVIDIA_API_KEY.",
     freeWhy: " — motivo: {why}",
     freeWhyTry: "{why} ({n}/3 tentativas)",
-    freeReason: {
-      "no-key": "sem chave",
-      "rate-limit": "limite de requisições (429)",
-      auth: "chave recusada",
-      net: "sem resposta do provedor",
-      http: "erro HTTP do provedor",
-      unknown: "resultado inconclusivo",
-    },
+    freeReason: FREE_REASON_PT,
     freeProv: {
       google: { new: "no Google", left: "do Google", amb: "no Google" },
       nvidia: { new: "na NVIDIA", left: "da NVIDIA", amb: "na NVIDIA" },
@@ -231,8 +243,7 @@ const PT = {
     fallbackBadge: "ranking herdado de {base} — modelo local modificado/quantizado ({quant}), desempenho real abaixo desta referência",
     fallbackBadgeNoQuant: "ranking herdado de {base} — modelo local modificado/quantizado, desempenho real abaixo desta referência",
     fallbackConfidence: "Confiança da evidência: baixa (mapa manual)",
-    unmappedAlert: "⚠ Modelo não mapeado — edite local-fallback.json para habilitar ranking herdado",
-    unmappedAlertEn: "⚠ Model not mapped — edit local-fallback.json to enable inherited ranking",
+    unmappedAlert: "⚠ Modelo não mapeado — edite local-fallback.js para habilitar ranking herdado",
   },
   inherit: {
     badgeAlias: "dado herdado de {name} ({sources})",
@@ -304,8 +315,6 @@ const PT = {
     unknownCtx: "janela de contexto não informada — compatibilidade não presumida",
     unknownOut: "limite de saída máxima não informado — compatibilidade não presumida",
     line: "Encaixe no cenário {sc} ({toks}): {status} — {why}",
-    scenFit: " · {status}",
-    unknownTag: "limites desconhecidos",
   },
   evidence: {
     high: "alta",
@@ -313,7 +322,6 @@ const PT = {
     low: "baixa",
     none: "não informada",
     badge: "Evidência {level}",
-    badgeN: "Evidência {level} · n={n}",
     compact: "evid. {level}",
     summary: "Confiança da evidência (heurística): LMArena {lm} · Artificial Analysis {aa}.",
     lmValue: "{level} · {n} {kind}",
@@ -325,8 +333,6 @@ const PT = {
       "Heurística transparente, não estatística formal: n ≥ 5000 = alta, n ≥ 1000 = moderada, n ≥ 1 = baixa; sem amostra publicada = não informada; medição com mais de 365 dias cai um nível. O painel nunca inventa amostra, intervalo de confiança ou precisão.",
     metrics:
       "Métricas de fontes diferentes não são equivalentes: Elo e score de agente da LMArena medem preferência humana em comparações aos pares; o índice da Artificial Analysis é um composto próprio de avaliação. Os percentis são calculados dentro de cada base, nunca entre bases.",
-    cacheNote:
-      "Estimativas de custo não incluem leitura/escrita de cache por padrão (depende do estado do cache em cada chamada). Quando o preço de cache existe, o painel mostra o melhor caso possível: todo o prompt vindo do cache.",
   },
   reason: {
     none: "Sem benchmark disponível — veja preço e capacidades.",
@@ -477,7 +483,7 @@ const PT = {
       fontes: { title: "Fontes, datas e cache" },
       manual: { title: "O que é automático e o que é manual", lines: [
         "Automático: lista de modelos conectados, preços, faixas de contexto, limites, capacidades, benchmarks, velocidade e aliases do OpenRouter. Também é automático o fallback: se uma fonte falhar, o cache anterior é mantido e o painel avisa.",
-        "Manual/revisado: a tabela de aliases de nomes (plugin/manual/aliases.js), que liga nomes diferentes do mesmo modelo (ex.: “Gemma 4 31B IT” ↔ “Gemma 4 31B”); a regra de free tier (freeConfig.js, nunca reescrita — mudanças confirmadas ficam como ajustes locais no cache); a lista de provedores de plano (plan-providers); o snapshot embutido da LMArena usado como reserva; a cotação US$→R$; e as premissas de tokens por cenário.",
+        "Manual/revisado: a tabela de aliases de nomes (plugin/manual/aliases.js), que liga nomes diferentes do mesmo modelo (ex.: “Gemma 4 31B IT” ↔ “Gemma 4 31B”); a regra de free tier (freeConfig.js, nunca reescrita — mudanças confirmadas ficam como ajustes locais no cache); a lista de provedores de plano (plugin/manual/planConfig.js); o snapshot embutido da LMArena usado como reserva; a cotação US$→R$; e as premissas de tokens por cenário.",
         "Nenhuma nota é inventada: se o modelo não tem correspondência confiável nas bases, a herança de cobertura por regra pode preencher só os campos faltantes de um parente próximo, com selo de dado herdado, origem declarada e confiança baixa; sem origem segura, aparece “Sem benchmark” e fica no fim das ordenações por qualidade.",
       ] },
       formula: { title: "Fórmula do ranking (documentada em docs/formula.md)", lines: [
@@ -625,14 +631,7 @@ const PT = {
       pending: "{n} modelo(s) pendente(s) de confirmação",
       assumed: "{n} presumido(s) gratuito(s) sem prova de uso (não é modelo de chat)",
       assumedInconclusive: "{n} modelo(s) presumido(s) gratuito(s) após {tries} tentativas inconclusivas ({why}) — sem ajuste local",
-      reason: {
-        "no-key": "sem chave",
-        "rate-limit": "limite de requisições (429)",
-        auth: "chave recusada",
-        net: "sem resposta do provedor",
-        http: "erro HTTP do provedor",
-        unknown: "resultado inconclusivo",
-      },
+      reason: FREE_REASON_PT,
       noCatalog: "sem catálogo conectado para cruzar",
       failed: "fontes de free tier indisponíveis",
       noKey: "sem {list} para confirmar {n} modelo(s)",
@@ -661,7 +660,6 @@ const EN = {
     subtitle: "only what you can actually use in your OpenCode",
     update: "Update data",
     updating: "Updating…",
-    updateHelp: "Force all sources to refresh now",
     updateHelpFree: "The free tier may be out of date: refresh the sources and re-check the Google AI Studio and NVIDIA rules",
     help: "Help: sources, formula and limitations",
     compare: "Compare ({n})",
@@ -693,14 +691,7 @@ const EN = {
     warnFreeAuth: "The free tier key was rejected by the provider: check GOOGLE_AI_STUDIO_API_KEY / NVIDIA_API_KEY.",
     freeWhy: " — reason: {why}",
     freeWhyTry: "{why} (attempt {n}/3)",
-    freeReason: {
-      "no-key": "no key",
-      "rate-limit": "rate limit (429)",
-      auth: "key rejected",
-      net: "no response from provider",
-      http: "provider HTTP error",
-      unknown: "inconclusive result",
-    },
+    freeReason: FREE_REASON_EN,
     freeProv: {
       google: { new: "on Google", left: "Google", amb: "on Google" },
       nvidia: { new: "on NVIDIA", left: "NVIDIA", amb: "on NVIDIA" },
@@ -867,8 +858,7 @@ const EN = {
     fallbackBadge: "ranking inherited from {base} — local modified/quantized model ({quant}), real performance below this reference",
     fallbackBadgeNoQuant: "ranking inherited from {base} — local modified/quantized model, real performance below this reference",
     fallbackConfidence: "Evidence confidence: low (manual map)",
-    unmappedAlert: "⚠ Model not mapped — edit local-fallback.json to enable inherited ranking",
-    unmappedAlertEn: "⚠ Model not mapped — edit local-fallback.json to enable inherited ranking",
+    unmappedAlert: "⚠ Model not mapped — edit local-fallback.js to enable inherited ranking",
   },
   inherit: {
     badgeAlias: "inherited from {name} ({sources})",
@@ -940,8 +930,6 @@ const EN = {
     unknownCtx: "context window not informed — compatibility not assumed",
     unknownOut: "max output limit not informed — compatibility not assumed",
     line: "Fit in scenario {sc} ({toks}): {status} — {why}",
-    scenFit: " · {status}",
-    unknownTag: "unknown limits",
   },
   evidence: {
     high: "high",
@@ -949,7 +937,6 @@ const EN = {
     low: "low",
     none: "not informed",
     badge: "Evidence {level}",
-    badgeN: "Evidence {level} · n={n}",
     compact: "evid. {level}",
     summary: "Evidence confidence (heuristic): LMArena {lm} · Artificial Analysis {aa}.",
     lmValue: "{level} · {n} {kind}",
@@ -961,8 +948,6 @@ const EN = {
       "Transparent heuristic, not formal statistics: n ≥ 5000 = high, n ≥ 1000 = medium, n ≥ 1 = low; no published sample = not informed; a measurement older than 365 days drops one level. The panel never invents a sample, confidence interval or precision.",
     metrics:
       "Metrics from different sources are not equivalent: LMArena's Elo and agent score measure human preference in pairwise comparisons; the Artificial Analysis index is its own composite evaluation. Percentiles are always computed within a single source, never across sources.",
-    cacheNote:
-      "Cost estimates do not include cache read/write by default (it depends on cache state on every call). When a cache price exists, the panel shows the best-case scenario: the whole prompt served from cache.",
   },
   reason: {
     none: "No benchmark available — check price and capabilities.",
@@ -1113,7 +1098,7 @@ const EN = {
       fontes: { title: "Sources, dates and cache" },
       manual: { title: "What is automatic and what is manual", lines: [
         "Automatic: the connected model list, prices, context tiers, limits, capabilities, benchmarks, speed and OpenRouter aliases. The fallback is automatic too: if a source fails, the previous cache is kept and the panel warns you.",
-        "Manual/curated: the name alias table (plugin/manual/aliases.js), which links different names of the same model (e.g. “Gemma 4 31B IT” ↔ “Gemma 4 31B”); the free-tier rules (freeConfig.js, never rewritten — confirmed changes live as local adjustments in the cache); the plan-provider list (plan-providers); the built-in LMArena snapshot used as a fallback; the USD→BRL rate; and the per-scenario token assumptions.",
+        "Manual/curated: the name alias table (plugin/manual/aliases.js), which links different names of the same model (e.g. “Gemma 4 31B IT” ↔ “Gemma 4 31B”); the free-tier rules (freeConfig.js, never rewritten — confirmed changes live as local adjustments in the cache); the plan-provider list (plugin/manual/planConfig.js); the built-in LMArena snapshot used as a fallback; the USD→BRL rate; and the per-scenario token assumptions.",
         "No grade is invented: if a model has no reliable match in the sources, rule-based coverage inheritance can fill only the missing fields from a close relative, with an inherited-data badge, declared origin and low confidence; without a safe origin, it shows “No benchmark” and goes to the bottom of quality sorts.",
       ] },
       formula: { title: "Ranking formula (documented in docs/formula.md)", lines: [
@@ -1261,14 +1246,7 @@ const EN = {
       pending: "{n} model(s) pending confirmation",
       assumed: "{n} assumed free without a usage proof (not a chat model)",
       assumedInconclusive: "{n} model(s) assumed free after {tries} inconclusive attempts ({why}) — no local adjustment",
-      reason: {
-        "no-key": "no key",
-        "rate-limit": "rate limit (429)",
-        auth: "key rejected",
-        net: "no response from provider",
-        http: "provider HTTP error",
-        unknown: "inconclusive result",
-      },
+      reason: FREE_REASON_EN,
       noCatalog: "no connected catalog to cross-reference",
       failed: "free tier sources unavailable",
       noKey: "missing {list} to confirm {n} model(s)",

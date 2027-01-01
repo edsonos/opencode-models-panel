@@ -169,7 +169,7 @@ function buildLocalView(cache, opts) {
   if (!Array.isArray(raw.models)) return out;
   out.count = raw.models.length;
   for (const fam of groupLocalModels(raw.models)) {
-    const m = localFamilyModel(fam, opts.benchFor, opts.S, opts.aliasEntries, opts.fallbackEntries);
+    const m = localFamilyModel(fam, opts.benchFor, opts.S);
     if (fam.embedding) out.embeddings.push(m);
     else out.chat.push(m);
   }
@@ -180,7 +180,7 @@ function buildLocalView(cache, opts) {
  *  reaproveitar avaliação, selos e encaixe de cenário). `benchFor` casa os
  *  benchmarks; velocidade/TTFT ficam de FORA de propósito: a AA mede no hardware
  *  dos provedores, não na máquina do usuário. */
-function localFamilyModel(fam, benchFor, S, aliasEntries, fallbackEntries) {
+function localFamilyModel(fam, benchFor, S) {
   const base = String(fam.base || "");
   const key = "ollama/" + normText(base);
   const variants = fam.variants.map((v) => ({
@@ -549,7 +549,7 @@ function buildViewModel(opts) {
 
   // ---- benchmarks de modelos LOCAIS: mesmo casamento do catálogo (chaves exatas),
   // ---- sem velocidade/TTFT (a AA mede no hardware dos provedores, não na sua GPU).
-  // ---- Com fallback manual: se não casar exato, tenta o mapa local-fallback.json.
+  // ---- Com fallback manual: se não casar exato, tenta o mapa local-fallback.js.
   const benchForLocal = (baseName) => {
     const { candidates, fallback } = localCandidatesWithFallback(baseName, aliasEntries, fallbackEntries);
     const p = {};
@@ -744,7 +744,7 @@ function buildViewModel(opts) {
     savedAt: cache.savedAt || null,
     freeVerify: freeverify.viewState(cache.freeVerify, now),
     health: health.normalizeHealth(cache.health),
-    local: buildLocalView(cache, { benchFor: benchForLocal, S: S, aliasEntries: aliasEntries, fallbackEntries: fallbackEntries }),
+    local: buildLocalView(cache, { benchFor: benchForLocal, S: S }),
   };
   return view;
 }
