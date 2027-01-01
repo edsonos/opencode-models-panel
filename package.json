@@ -1,6 +1,6 @@
 {
   "name": "opencode-models-panel",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "Models panel plugin for OpenCode Desktop: browse, cost and compare the AI models you can actually use.",
   "license": "MIT",
   "repository": {
